@@ -129,6 +129,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0032_api_tokens",
         include_str!("../migrations/0032_api_tokens.sql"),
     ),
+    (
+        "0033_firewalls_access",
+        include_str!("../migrations/0033_firewalls_access.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).

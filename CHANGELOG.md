@@ -6,6 +6,13 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.8.0]
+
+### Added
+- Firewalls & Users page: add firewalls/sites, assign the source addresses (IP or network) their logs come from, see last log time and 24 h volume per firewall. The collector reloads the list every 30 s, so adding a firewall needs no restart (migration 0033); sources added here are accepted even when `ALLOWED_SOURCES` is set, and `TENANT_MAP` keeps working.
+- Per-user firewall access: limit a viewer to some firewalls. Their requests are pinned to the firewalls they are allowed (a request for another firewall gets 403, one without a firewall defaults to their first) and the firewall picker only lists theirs. Limitation: objects opened directly by their ID (for example a single alert rule) are not re-checked against the limit.
+- Add and delete users from the page (previously API only).
+
 ## [1.7.0]
 
 ### Added

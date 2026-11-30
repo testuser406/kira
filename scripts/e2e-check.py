@@ -314,6 +314,20 @@ def main():
             admin.call("DELETE", f"/api/v1/tokens/{iid}")
     check("revoked token rejected", bearer("GET", "/api/v1/alerts/rules", rtoken) == 401)
 
+    # ---- firewalls and access (v1.8)
+    st, fw = admin.call("GET", "/api/v1/firewalls")
+    check("firewalls list answers", st == 200 and len(fw.get("tenants", [])) >= 1, f"{st}")
+    st, _ = admin.call("POST", "/api/v1/firewalls", {"slug": "e2e-branch", "name": "E2E branch"})
+    check("firewall created", st == 200, f"{st}")
+    check("bad slug refused", admin.call("POST", "/api/v1/firewalls", {"slug": "Bad Slug"})[0] == 400)
+    st, src = admin.call("POST", "/api/v1/firewalls/e2e-branch/sources", {"cidr": "203.0.113.0/24", "label": "e2e"})
+    check("source added", st == 200 and src["source"]["cidr"] == "203.0.113.0/24", f"{st} {src}")
+    check("duplicate source refused", admin.call("POST", "/api/v1/firewalls/e2e-branch/sources", {"cidr": "203.0.113.0/24"})[0] == 400)
+    check("bad cidr refused", admin.call("POST", "/api/v1/firewalls/e2e-branch/sources", {"cidr": "nope"})[0] == 400)
+    admin.call("DELETE", f"/api/v1/firewalls/sources/{src['source']['id']}") if st == 200 else None
+    st, ac = admin.call("GET", "/api/v1/access")
+    check("access list answers", st == 200 and any(u["role"] == "admin" for u in ac.get("users", [])), f"{st}")
+
     # ---- share links
     st, sh = admin.call("POST", "/api/v1/reports/share", {"type": "executive", "from": "24h", "format": "pdf", "days": 1})
     check("share link created", st == 200 and sh.get("url", "").startswith("/share/"), f"{st} {sh}")

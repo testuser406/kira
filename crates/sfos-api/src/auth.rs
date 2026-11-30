@@ -253,6 +253,17 @@ pub async fn bootstrap_admin(store: &Store) -> Result<()> {
 #[derive(Clone)]
 pub struct CurrentUser(pub AppUser);
 
+/// Present on requests from a viewer limited to these firewall slugs.
+#[derive(Clone)]
+pub struct TenantLimit(pub Vec<String>);
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
+}
+
 /// Guards `/api/*` (except login). Viewers are read-only; `/api/v1/users*` is admin-only.
 pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
@@ -301,6 +312,37 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     let self_service = path == "/api/v1/auth/logout" || path == "/api/v1/auth/password";
     if user.role != "admin" && !self_service && (!read_only || path.starts_with("/api/v1/users")) {
         return json_error(StatusCode::FORBIDDEN, "administrator role required");
+    }
+    // Viewers limited to some firewalls: the `tenant` they ask for must be one of theirs, and a
+    // request without one is pinned to their first firewall instead of the server default.
+    if user.role != "admin" && !state.auth.cfg.disabled && !self_service {
+        match state.store.user_tenant_slugs(user.id).await {
+            Ok(allowed) if !allowed.is_empty() => {
+                let query = req.uri().query().unwrap_or("").to_string();
+                match query_param(&query, "tenant") {
+                    Some(t) if !allowed.contains(&t) => {
+                        return json_error(StatusCode::FORBIDDEN, "no access to that firewall");
+                    }
+                    Some(_) => {}
+                    None => {
+                        let joined = if query.is_empty() {
+                            format!("tenant={}", allowed[0])
+                        } else {
+                            format!("{query}&tenant={}", allowed[0])
+                        };
+                        if let Ok(uri) = format!("{path}?{joined}").parse() {
+                            *req.uri_mut() = uri;
+                        }
+                    }
+                }
+                req.extensions_mut().insert(TenantLimit(allowed));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::error!(%err, "tenant access lookup failed");
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error");
+            }
+        }
     }
     req.extensions_mut().insert(CurrentUser(user));
     next.run(req).await

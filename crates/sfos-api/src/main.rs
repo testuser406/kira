@@ -1,6 +1,7 @@
 mod alerts;
 mod api;
 mod auth;
+mod firewalls;
 mod investigate;
 mod live;
 mod productivity;
@@ -249,6 +250,24 @@ async fn main() -> Result<()> {
             get(security::intel_list)
                 .post(security::intel_add)
                 .delete(security::intel_delete),
+        )
+        .route(
+            "/api/v1/firewalls",
+            get(firewalls::list).post(firewalls::create),
+        )
+        .route("/api/v1/firewalls/{slug}", put(firewalls::rename))
+        .route(
+            "/api/v1/firewalls/{slug}/sources",
+            post(firewalls::add_source),
+        )
+        .route(
+            "/api/v1/firewalls/sources/{id}",
+            delete(firewalls::delete_source),
+        )
+        .route("/api/v1/access", get(firewalls::access))
+        .route(
+            "/api/v1/users/{id}/tenants",
+            put(firewalls::set_user_tenants),
         )
         .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/api/v1/tokens/{id}", delete(tokens::delete))

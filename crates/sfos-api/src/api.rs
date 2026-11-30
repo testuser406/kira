@@ -47,6 +47,12 @@ impl ApiError {
             message: msg.into(),
         }
     }
+    pub(crate) fn forbidden(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::FORBIDDEN,
+            message: msg.into(),
+        }
+    }
     pub(crate) fn not_found(msg: impl Into<String>) -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
@@ -227,10 +233,14 @@ fn raw_cutover(now: DateTime<Utc>, retention_hours: i64) -> DateTime<Utc> {
 
 pub async fn meta(
     State(state): State<AppState>,
+    limit: Option<axum::Extension<crate::auth::TenantLimit>>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let tenant = resolve_tenant(&state, query.tenant.as_deref()).await?;
-    let tenants = state.store.list_tenants().await?;
+    let mut tenants = state.store.list_tenants().await?;
+    if let Some(axum::Extension(crate::auth::TenantLimit(allowed))) = limit {
+        tenants.retain(|t| allowed.contains(&t.slug));
+    }
     let last_event_at = state.store.last_event_at(tenant.id).await?;
     let rollups_ready = state.store.rollups_ready().await?;
     let raw_retention_hours = state.store.global_retention_hours().await?;

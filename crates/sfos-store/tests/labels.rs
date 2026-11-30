@@ -246,3 +246,66 @@ async fn api_tokens_authenticate_expire_and_revoke() {
     );
     assert!(store.token_user("hash-live").await.expect("q").is_none());
 }
+
+#[tokio::test]
+async fn firewall_sources_and_user_tenant_access() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let store = Store::connect(&url, 4).expect("connect");
+    store.migrate().await.expect("migrate");
+    let sfx = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+    let a = store
+        .create_tenant(&format!("fw-a-{sfx}"), "A")
+        .await
+        .expect("a");
+    let b = store
+        .create_tenant(&format!("fw-b-{sfx}"), "B")
+        .await
+        .expect("b");
+    let cidr = format!("198.51.{}.0/24", u8::from_str_radix(&sfx[..2], 16).unwrap());
+    let src = store
+        .add_firewall_source(a.id, &cidr, "edge")
+        .await
+        .expect("source");
+    assert!(
+        store.add_firewall_source(b.id, &cidr, "dup").await.is_err(),
+        "an address belongs to one firewall"
+    );
+    assert!(store
+        .list_firewall_sources()
+        .await
+        .expect("list")
+        .iter()
+        .any(|s| s.id == src.id));
+    assert_eq!(store.delete_firewall_source(src.id).await.expect("del"), 1);
+
+    let user = store
+        .create_user(&format!("acc-{sfx}"), "hash", "viewer")
+        .await
+        .expect("user");
+    assert!(store
+        .user_tenant_slugs(user.id)
+        .await
+        .expect("t")
+        .is_empty());
+    store
+        .set_user_tenants(user.id, &[a.slug.clone(), "no-such-slug".into()])
+        .await
+        .expect("set");
+    assert_eq!(
+        store.user_tenant_slugs(user.id).await.expect("t"),
+        vec![a.slug.clone()]
+    );
+    store.set_user_tenants(user.id, &[]).await.expect("lift");
+    assert!(store
+        .user_tenant_slugs(user.id)
+        .await
+        .expect("t")
+        .is_empty());
+    let st = store.tenant_statuses().await.expect("status");
+    assert!(st
+        .iter()
+        .any(|t| t.slug == a.slug && t.last_event_at.is_none()));
+}

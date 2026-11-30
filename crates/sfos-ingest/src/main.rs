@@ -78,6 +78,24 @@ async fn main() -> Result<()> {
         cfg.allowed_sources.clone(),
     ));
 
+    {
+        // Sources managed on the Firewalls page: pick up changes within 30 s, no restart.
+        let (store, sources) = (store.clone(), sources.clone());
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                tick.tick().await;
+                match store.list_firewall_sources().await {
+                    Ok(rows) => sources.set_managed(
+                        rows.into_iter()
+                            .filter_map(|r| Some((r.cidr.parse().ok()?, r.tenant_id)))
+                            .collect(),
+                    ),
+                    Err(err) => tracing::warn!(%err, "loading firewall sources failed"),
+                }
+            }
+        });
+    }
     store
         .ensure_partitions(cfg.partitions_ahead_hours)
         .await
