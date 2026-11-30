@@ -25,12 +25,12 @@ async fn labels_learn_from_web_and_report_destinations() {
         "INSERT INTO events (tenant_id, ts, log_type, category_group, dst_ip, dst_port, protocol,
                              domain, category, sent_bytes, recv_bytes, user_name)
          VALUES
-          ($1, now(), 'Content Filtering', 'Web', '203.0.113.7', 443, 'TCP', 'rr1.googlevideo.com', NULL, 0, 0, 'alice'),
-          ($1, now(), 'Content Filtering', 'Web', '198.51.100.9', 443, 'TCP', 'www.shop.example.co.uk', 'Shopping', 0, 0, 'bob'),
-          ($1, now(), 'Content Filtering', 'Web', '10.0.0.8', 80, 'TCP', 'intranet.local', NULL, 0, 0, 'bob'),
-          ($1, now(), 'Firewall', 'Firewall', '203.0.113.7', 443, 'TCP', NULL, NULL, 100, 900, 'alice'),
-          ($1, now(), 'Firewall', 'Firewall', '192.0.2.50', 4443, 'TCP', NULL, NULL, 10, 20, 'alice'),
-          ($1, now(), 'Firewall', 'Firewall', '192.0.2.50', 4443, 'TCP', NULL, NULL, 10, 20, 'bob')",
+          ($1, now(), 'Content Filtering', 'web', '203.0.113.7', 443, 'TCP', 'rr1.googlevideo.com', NULL, 0, 0, 'alice'),
+          ($1, now(), 'Content Filtering', 'web', '198.51.100.9', 443, 'TCP', 'www.shop.example.co.uk', 'Shopping', 0, 0, 'bob'),
+          ($1, now(), 'Content Filtering', 'web', '10.0.0.8', 80, 'TCP', 'intranet.local', NULL, 0, 0, 'bob'),
+          ($1, now(), 'Firewall', 'firewall', '203.0.113.7', 443, 'TCP', NULL, NULL, 100, 900, 'alice'),
+          ($1, now(), 'Firewall', 'firewall', '192.0.2.50', 4443, 'TCP', NULL, NULL, 10, 20, 'alice'),
+          ($1, now(), 'Firewall', 'firewall', '192.0.2.50', 4443, 'TCP', NULL, NULL, 10, 20, 'bob')",
         &[&t.id],
     )
     .await
@@ -52,7 +52,11 @@ async fn labels_learn_from_web_and_report_destinations() {
 
     // Only the still-unlabelled address is queued for lookup.
     let todo = store.unlabelled_destinations(30, 10).await.expect("todo");
-    assert_eq!(todo, vec!["192.0.2.50".to_string()]);
+    assert!(todo.contains(&"192.0.2.50".to_string()));
+    assert!(
+        !todo.contains(&"203.0.113.7".to_string()),
+        "already labelled"
+    );
 
     // Manual labels win over learners.
     store

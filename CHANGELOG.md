@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.6.1]
+
+### Fixed
+- Destination labelling and the Destinations page found no traffic on real data (the event group is stored in lower case); the learner, reverse-DNS queue and report now read it correctly. Names appear for new traffic within a few minutes of the upgrade.
+
 ## [1.6.0]
 
 ### Added

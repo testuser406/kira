@@ -277,7 +277,7 @@ def main():
 
     # ---- custom reports and destinations (v1.6)
     st, cr = admin.call("GET", "/api/v1/reports/custom")
-    check("template-based custom reports are preconfigured", st == 200 and len(cr if isinstance(cr, list) else cr.get("items", [])) >= 10, f"{st}")
+    check("template-based custom reports are preconfigured", st == 200 and len(cr.get("reports", [])) >= 10, f"{st}")
     st, dst = admin.call("GET", "/api/v1/traffic/destinations?minutes=60&unclassified=true")
     check("destinations list answers", st == 200 and isinstance(dst.get("items"), list), f"{st} {dst}")
     check("label rejects private address", admin.call("POST", "/api/v1/traffic/labels", {"ip": "10.0.0.1", "app": "x"})[0] == 400)

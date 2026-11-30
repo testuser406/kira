@@ -74,7 +74,7 @@ impl Store {
             .query(
                 "SELECT host(dst_ip), domain, max(NULLIF(category, ''))
                  FROM events
-                 WHERE category_group = 'Web' AND dst_ip IS NOT NULL AND domain IS NOT NULL
+                 WHERE category_group = 'web' AND dst_ip IS NOT NULL AND domain IS NOT NULL
                    AND domain <> '' AND ts >= now() - make_interval(mins => $1::int)
                  GROUP BY 1, 2 LIMIT 5000",
                 &[&(minutes.clamp(1, 360) as i32)],
@@ -109,7 +109,7 @@ impl Store {
         let rows = client
             .query(
                 "SELECT host(e.dst_ip) FROM events e
-                 WHERE e.category_group = 'Firewall' AND e.dst_ip IS NOT NULL
+                 WHERE e.category_group = 'firewall' AND e.dst_ip IS NOT NULL
                    AND e.ts >= now() - make_interval(mins => $1::int)
                    AND NOT EXISTS (SELECT 1 FROM ip_labels l WHERE l.ip = host(e.dst_ip))
                  GROUP BY 1
@@ -153,7 +153,7 @@ impl Store {
                         count(DISTINCT e.user_name)
                  FROM events e
                  LEFT JOIN ip_labels l ON l.ip = host(e.dst_ip)
-                 WHERE e.tenant_id = $1 AND e.category_group = 'Firewall' AND e.dst_ip IS NOT NULL
+                 WHERE e.tenant_id = $1 AND e.category_group = 'firewall' AND e.dst_ip IS NOT NULL
                    AND e.ts >= now() - make_interval(mins => $2::int)
                    AND ($4 = false OR (l.ip IS NULL AND coalesce(e.application, '') = ''))
                  GROUP BY 1, 2, 3, 4, 5, e.dst_port
