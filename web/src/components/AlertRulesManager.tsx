@@ -312,7 +312,10 @@ export default function AlertRulesManager() {
                 <label className="block text-[11px] text-slate-500 mb-1">Webhook format</label>
                 <select className="w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-sm text-slate-200" value={hookFormat} onChange={(e) => setHookFormat(e.target.value)}>
                   <option value="json">Generic JSON</option>
-                  <option value="text">Chat text (Zulip, Slack, Mattermost: {"{"}"text": ...{"}"})</option>
+                  <option value="zulip">Zulip (incoming webhook, Slack-compatible)</option>
+                  <option value="teams">Microsoft Teams (Workflows / connector webhook)</option>
+                  <option value="slack">Slack</option>
+                  <option value="text">Chat text (Mattermost and others: {"{"}"text": ...{"}"})</option>
                 </select>
               </div>
               <div>

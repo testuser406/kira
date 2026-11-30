@@ -2450,11 +2450,16 @@ pub async fn test_webhook(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ApiError::bad_request("url is required"))?;
 
-    let payload = serde_json::json!({
-        "test": true,
-        "message": "Kira webhook test",
-        "triggered_at": Utc::now().to_rfc3339(),
-    });
+    let format = payload
+        .get("format")
+        .and_then(|v| v.as_str())
+        .unwrap_or("json");
+    let message = "Kira webhook test: delivery works";
+    let mut payload =
+        crate::alerts::webhook_payload(format, "Kira test", "low", message, Utc::now());
+    if format == "json" {
+        payload["test"] = serde_json::json!(true);
+    }
 
     let client = reqwest::Client::new();
     let res = client

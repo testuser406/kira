@@ -63,6 +63,80 @@ function PrivacySetting() {
   );
 }
 
+interface TokenRow { id: string; owner: string; name: string; prefix: string; scope: string; created_at: string; expires_at: string | null; last_used_at: string | null }
+
+function ApiTokensCard() {
+  const [rows, setRows] = useState<TokenRow[] | null>(null);
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState("read");
+  const [days, setDays] = useState("90");
+  const [secret, setSecret] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const r = await fetch("/api/v1/tokens", { credentials: "same-origin" });
+      if (r.ok) setRows(((await r.json()) as { items: TokenRow[] }).items);
+    } catch { /* keep previous */ }
+  };
+  useEffect(() => { void load(); }, []);
+
+  const create = async () => {
+    setError(null); setSecret(null);
+    if (!name.trim()) { setError("Give the token a name."); return; }
+    const r = await fetch("/api/v1/tokens", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: name.trim(), scope, expires_days: days === "0" ? null : Number(days) }),
+    });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) { setError((b as { error?: string }).error ?? `Failed (${r.status})`); return; }
+    setSecret((b as { token: string }).token); setName(""); await load();
+  };
+  const remove = async (id: string) => {
+    await fetch(`/api/v1/tokens/${id}`, { method: "DELETE", credentials: "same-origin" });
+    await load();
+  };
+
+  return (
+    <Card>
+      <CardHeader title="API tokens" hint="For scripts and integrations: send Authorization: Bearer <token>. Read tokens are GET-only; write tokens act as their owner." />
+      <div className="space-y-3 px-4 pb-4 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Token name (e.g. Grafana)" aria-label="Token name"
+            className="w-56 rounded border border-white/10 bg-black/30 px-2 py-1.5 text-xs text-slate-200" />
+          <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Scope" className="rounded border border-white/10 bg-black/30 px-2 py-1.5 text-xs">
+            <option value="read">Read only</option><option value="write">Read and write</option>
+          </select>
+          <select value={days} onChange={(e) => setDays(e.target.value)} aria-label="Expiry" className="rounded border border-white/10 bg-black/30 px-2 py-1.5 text-xs">
+            <option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option><option value="0">Never</option>
+          </select>
+          <button type="button" onClick={() => void create()} className="rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 hover:bg-white/[0.1]">Create token</button>
+        </div>
+        {error ? <p role="alert" className="text-rose-300">{error}</p> : null}
+        {secret ? (
+          <div className="rounded-lg border border-emerald-400/30 bg-emerald-400/10 p-2">
+            <p className="text-emerald-200">Copy this token now; it is not shown again.</p>
+            <code className="block break-all font-mono text-emerald-100">{secret}</code>
+          </div>
+        ) : null}
+        {rows && rows.length > 0 ? (
+          <table className="w-full text-left">
+            <thead className="text-[11px] uppercase text-slate-500"><tr><th>Name</th><th>Token</th><th>Scope</th><th>Owner</th><th>Last used</th><th>Expires</th><th /></tr></thead>
+            <tbody>{rows.map((t) => (
+              <tr key={t.id} className="border-t border-white/[0.05]">
+                <td className="py-1.5">{t.name}</td><td className="font-mono">{t.prefix}...</td><td>{t.scope}</td><td>{t.owner}</td>
+                <td>{t.last_used_at ? new Date(t.last_used_at).toLocaleString() : "never"}</td>
+                <td>{t.expires_at ? new Date(t.expires_at).toLocaleDateString() : "never"}</td>
+                <td className="text-right"><button type="button" onClick={() => void remove(t.id)} className="text-rose-300 hover:underline">Revoke</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        ) : <p className="text-slate-500">No tokens yet.</p>}
+      </div>
+    </Card>
+  );
+}
+
 function AuditCard() {
   const [rows, setRows] = useState<{ ts: string; user: string | null; action: string; detail: string | null; ip: string | null }[] | null>(null);
   useEffect(() => {
@@ -154,6 +228,7 @@ export function SystemPage() {
             <p className="px-5 pb-4 text-xs text-slate-500">Database size {fmtBytes(h.database.size_bytes)} · for a full automatic check run <code className="text-sky-200">.\scripts\windows\kira.ps1 doctor</code></p>
           </Card>
           <PrivacySetting />
+          <ApiTokensCard />
           <AuditCard />
         </>
       ) : !err ? <Card><div className="p-8 text-sm text-slate-500">Checking…</div></Card> : null}

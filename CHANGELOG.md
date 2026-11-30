@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.7.0]
+
+### Added
+- API tokens (System page): create named tokens for scripts and integrations and send `Authorization: Bearer kira_...`. Read tokens are GET-only; write tokens act with their owner's role; optional expiry, last-used time, revoke at any time. Only a hash is stored, the secret is shown once, and tokens cannot manage tokens (migration 0032).
+- Alert webhooks for Microsoft Teams (Adaptive Card, works with Teams Workflows and connector webhooks) and Zulip/Slack (incoming-webhook `text`); the webhook test button now sends the chosen format.
+
 ## [1.6.2]
 
 ### Added

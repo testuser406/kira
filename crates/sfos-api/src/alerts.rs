@@ -154,6 +154,44 @@ async fn notify_settings(state: &AppState, rule_id: Uuid) -> (String, String) {
         .unwrap_or_else(|| (String::new(), "json".into()))
 }
 
+/// Webhook body for a delivery format: `json` (generic), `text`/`zulip`/`slack` (`{"text": ...}`,
+/// understood by Zulip, Slack and Mattermost incoming webhooks) or `teams` (Adaptive Card message,
+/// accepted by Microsoft Teams Workflows and connector webhooks).
+pub fn webhook_payload(
+    format: &str,
+    rule: &str,
+    severity: &str,
+    message: &str,
+    at: DateTime<Utc>,
+) -> Value {
+    let title = format!("[{}] {}", severity.to_uppercase(), rule);
+    match format {
+        "text" | "zulip" | "slack" => json!({ "text": format!("**{title}** - {message}") }),
+        "teams" => json!({
+            "type": "message",
+            "attachments": [{
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "contentUrl": null,
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.4",
+                    "body": [
+                        { "type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": true },
+                        { "type": "TextBlock", "text": message, "wrap": true },
+                        { "type": "TextBlock", "text": at.format("%Y-%m-%d %H:%M UTC").to_string(), "isSubtle": true, "spacing": "None" }
+                    ]
+                }
+            }]
+        }),
+        _ => {
+            json!({ "rule_name": rule, "message": message, "severity": severity, "triggered_at": at.to_rfc3339() })
+        }
+    }
+}
+
+pub const WEBHOOK_FORMATS: [&str; 5] = ["json", "text", "zulip", "slack", "teams"];
+
 async fn post_webhook(
     url: &str,
     format: &str,
@@ -162,11 +200,7 @@ async fn post_webhook(
     message: &str,
     at: DateTime<Utc>,
 ) -> Result<(u16, String), String> {
-    let payload = if format == "text" {
-        json!({ "text": format!("**[{}] {}** - {}", severity.to_uppercase(), rule, message) })
-    } else {
-        json!({ "rule_name": rule, "message": message, "severity": severity, "triggered_at": at.to_rfc3339() })
-    };
+    let payload = webhook_payload(format, rule, severity, message, at);
     let res = reqwest::Client::new()
         .post(url)
         .json(&payload)
@@ -281,8 +315,10 @@ pub async fn put_notify(
     Json(b): Json<NotifyBody>,
 ) -> Result<Json<Value>, ApiError> {
     let format = b.webhook_format.unwrap_or_else(|| "json".into());
-    if format != "json" && format != "text" {
-        return Err(ApiError::bad_request("webhook_format must be json or text"));
+    if !WEBHOOK_FORMATS.contains(&format.as_str()) {
+        return Err(ApiError::bad_request(
+            "webhook_format must be json, text, zulip, slack or teams",
+        ));
     }
     let email = b.email_to.unwrap_or_default();
     if email.len() > 500 {
@@ -319,4 +355,30 @@ pub async fn test_rule(
     )
     .await;
     Ok(Json(json!({ "results": results })))
+}
+
+#[cfg(test)]
+mod webhook_tests {
+    use super::*;
+
+    #[test]
+    fn webhook_formats() {
+        let at = Utc::now();
+        let t = webhook_payload("teams", "Rule", "high", "boom", at);
+        assert_eq!(t["type"], "message");
+        assert_eq!(
+            t["attachments"][0]["content"]["body"][0]["text"],
+            "[HIGH] Rule"
+        );
+        assert_eq!(t["attachments"][0]["content"]["body"][1]["text"], "boom");
+        for f in ["text", "zulip", "slack"] {
+            assert_eq!(
+                webhook_payload(f, "Rule", "low", "m", at)["text"],
+                "**[LOW] Rule** - m"
+            );
+        }
+        let j = webhook_payload("json", "Rule", "low", "m", at);
+        assert_eq!(j["rule_name"], "Rule");
+        assert!(WEBHOOK_FORMATS.contains(&"teams"));
+    }
 }

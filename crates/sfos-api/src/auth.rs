@@ -145,6 +145,15 @@ pub fn token_hash(token: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let t = v
+        .strip_prefix("Bearer ")
+        .or_else(|| v.strip_prefix("bearer "))?
+        .trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
 fn cookie_token(headers: &HeaderMap) -> Option<String> {
     headers.get_all(header::COOKIE).iter().find_map(|v| {
         v.to_str().ok()?.split(';').find_map(|part| {
@@ -250,8 +259,29 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     if !path.starts_with("/api/") || path == "/api/v1/auth/login" {
         return next.run(req).await;
     }
+    let bearer = bearer_token(req.headers());
     let user = if state.auth.cfg.disabled {
         synthetic_admin()
+    } else if let Some(token) = bearer {
+        if path.starts_with("/api/v1/tokens") {
+            return json_error(StatusCode::FORBIDDEN, "API tokens cannot manage API tokens");
+        }
+        match state.store.token_user(&token_hash(&token)).await {
+            // A read token acts as a viewer even when its owner is an administrator.
+            Ok(Some((mut u, scope))) => {
+                if scope != "write" {
+                    u.role = "viewer".into();
+                }
+                u
+            }
+            Ok(None) => {
+                return json_error(StatusCode::UNAUTHORIZED, "invalid or expired API token")
+            }
+            Err(err) => {
+                tracing::error!(%err, "token lookup failed");
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error");
+            }
+        }
     } else {
         let Some(token) = cookie_token(req.headers()) else {
             return json_error(StatusCode::UNAUTHORIZED, "authentication required");

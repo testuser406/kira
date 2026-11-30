@@ -11,6 +11,7 @@ mod settings;
 mod share;
 mod summary;
 mod system;
+mod tokens;
 mod traffic;
 
 use std::net::SocketAddr;
@@ -249,6 +250,8 @@ async fn main() -> Result<()> {
                 .post(security::intel_add)
                 .delete(security::intel_delete),
         )
+        .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
+        .route("/api/v1/tokens/{id}", delete(tokens::delete))
         .route("/api/v1/traffic/destinations", get(traffic::destinations))
         .route(
             "/api/v1/traffic/destinations/sources",

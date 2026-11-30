@@ -3,7 +3,7 @@ pub mod copy;
 pub mod labels;
 pub mod store;
 
-pub use auth::{AppUser, UserWithHash};
+pub use auth::{ApiToken, AppUser, UserWithHash};
 pub use store::{
     AlertInstance, AlertRule, ReportResult, ReportSchedule, ReportTemplate, Store, Tenant,
     WebhookDelivery,

@@ -288,6 +288,32 @@ def main():
     st, d = admin.call("DELETE", "/api/v1/traffic/labels?ip=203.0.113.77")
     check("manual label removed", st == 200 and d.get("deleted") == 1, f"{st} {d}")
 
+    # ---- API tokens and webhook formats (v1.7)
+    def bearer(method, path, token, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(admin.base + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    st, tk = admin.call("POST", "/api/v1/tokens", {"name": "e2e read", "scope": "read", "expires_days": 1})
+    check("read token created", st == 200 and str(tk.get("token", "")).startswith("kira_"), f"{st} {tk}")
+    rtoken = tk.get("token", "")
+    check("read token can GET", bearer("GET", "/api/v1/alerts/rules", rtoken) == 200)
+    check("read token cannot write", bearer("POST", "/api/v1/traffic/labels", rtoken, {"ip": "203.0.113.5", "app": "x"}) == 403)
+    check("token cannot manage tokens", bearer("GET", "/api/v1/tokens", rtoken) == 403)
+    check("bad token rejected", bearer("GET", "/api/v1/alerts/rules", "kira_nope") == 401)
+    st, tk2 = admin.call("POST", "/api/v1/tokens", {"name": "e2e write", "scope": "write"})
+    check("write token can write", st == 200 and bearer("POST", "/api/v1/traffic/labels", tk2.get("token", ""), {"ip": "10.1.1.1", "app": "x"}) == 400)
+    for t in (tk, tk2):
+        iid = (t.get("item") or {}).get("id")
+        if iid:
+            admin.call("DELETE", f"/api/v1/tokens/{iid}")
+    check("revoked token rejected", bearer("GET", "/api/v1/alerts/rules", rtoken) == 401)
+
     # ---- share links
     st, sh = admin.call("POST", "/api/v1/reports/share", {"type": "executive", "from": "24h", "format": "pdf", "days": 1})
     check("share link created", st == 200 and sh.get("url", "").startswith("/share/"), f"{st} {sh}")

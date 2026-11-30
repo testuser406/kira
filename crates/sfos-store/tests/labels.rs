@@ -183,3 +183,66 @@ async fn count(c: &deadpool_postgres::Client, tenant: uuid::Uuid) -> i64 {
     .expect("count")
     .get(0)
 }
+
+#[tokio::test]
+async fn api_tokens_authenticate_expire_and_revoke() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let store = Store::connect(&url, 4).expect("connect");
+    store.migrate().await.expect("migrate");
+    let name = format!("tok-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let user = store
+        .create_user(&name, "hash", "viewer")
+        .await
+        .expect("user");
+    let live = store
+        .create_api_token(user.id, "ci", "read", "kira_abcdef", "hash-live", None)
+        .await
+        .expect("create");
+    store
+        .create_api_token(
+            user.id,
+            "old",
+            "write",
+            "kira_old",
+            "hash-old",
+            Some(chrono::Utc::now() - chrono::Duration::days(1)),
+        )
+        .await
+        .expect("expired");
+    let (who, scope) = store
+        .token_user("hash-live")
+        .await
+        .expect("q")
+        .expect("found");
+    assert_eq!(
+        (who.username.as_str(), scope.as_str()),
+        (name.as_str(), "read")
+    );
+    assert!(
+        store.token_user("hash-old").await.expect("q").is_none(),
+        "expired"
+    );
+    assert!(store.token_user("nope").await.expect("q").is_none());
+    assert_eq!(
+        store.list_api_tokens(Some(user.id)).await.expect("l").len(),
+        2
+    );
+    assert_eq!(
+        store
+            .delete_api_token(live.id, Some(uuid::Uuid::new_v4()))
+            .await
+            .expect("d"),
+        0
+    );
+    assert_eq!(
+        store
+            .delete_api_token(live.id, Some(user.id))
+            .await
+            .expect("d"),
+        1
+    );
+    assert!(store.token_user("hash-live").await.expect("q").is_none());
+}
