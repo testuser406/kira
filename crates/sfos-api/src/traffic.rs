@@ -20,11 +20,13 @@ pub struct DestQuery {
 /// GET /api/v1/traffic/destinations
 pub async fn destinations(
     State(state): State<AppState>,
+    axum::Extension(cu): axum::Extension<crate::auth::CurrentUser>,
     Query(q): Query<DestQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let tenant = resolve_tenant(&state, q.tenant.as_deref()).await?;
     let minutes = q.minutes.unwrap_or(60).clamp(1, 360);
-    let items = state
+    let masked = crate::settings::masks_for(&state, &cu).await;
+    let mut items = state
         .store
         .top_destinations(
             tenant.id,
@@ -33,7 +35,39 @@ pub async fn destinations(
             q.unclassified.unwrap_or(false),
         )
         .await?;
+    if masked {
+        for d in &mut items {
+            d.top_user = d.top_user.as_deref().map(crate::settings::alias);
+        }
+    }
     Ok(Json(json!({ "minutes": minutes, "items": items })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SourcesQuery {
+    pub tenant: Option<String>,
+    pub ip: String,
+    pub minutes: Option<i64>,
+}
+
+/// GET /api/v1/traffic/destinations/sources?ip=x - who talked to one destination.
+pub async fn sources(
+    State(state): State<AppState>,
+    axum::Extension(cu): axum::Extension<crate::auth::CurrentUser>,
+    Query(q): Query<SourcesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let tenant = resolve_tenant(&state, q.tenant.as_deref()).await?;
+    let masked = crate::settings::masks_for(&state, &cu).await;
+    let mut items = state
+        .store
+        .destination_sources(tenant.id, q.ip.trim(), q.minutes.unwrap_or(60), 50)
+        .await?;
+    if masked {
+        for s in &mut items {
+            s.user = s.user.as_deref().map(crate::settings::alias);
+        }
+    }
+    Ok(Json(json!({ "ip": q.ip.trim(), "items": items })))
 }
 
 #[derive(Debug, Deserialize)]

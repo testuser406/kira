@@ -121,6 +121,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0030_ip_labels",
         include_str!("../migrations/0030_ip_labels.sql"),
     ),
+    (
+        "0031_ip_labels_asn",
+        include_str!("../migrations/0031_ip_labels_asn.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).

@@ -251,6 +251,10 @@ async fn main() -> Result<()> {
         )
         .route("/api/v1/traffic/destinations", get(traffic::destinations))
         .route(
+            "/api/v1/traffic/destinations/sources",
+            get(traffic::sources),
+        )
+        .route(
             "/api/v1/traffic/labels",
             axum::routing::post(traffic::set_label).delete(traffic::delete_label),
         )

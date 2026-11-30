@@ -2,11 +2,12 @@
 //! without DPI: refresh the in-memory map, learn from web-filter lines, and (optionally)
 //! reverse-resolve the busiest unlabelled public addresses.
 
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::IpAddr, sync::Arc, time::Duration};
 
+use hickory_resolver::TokioResolver;
 use sfos_core::classify;
 use sfos_store::Store;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::pipeline::IpLabels;
 
@@ -50,6 +51,14 @@ pub fn spawn(store: Store, labels: IpLabels, ptr_lookup: bool) {
     }
     if ptr_lookup {
         tokio::spawn(async move {
+            let resolver = match TokioResolver::builder_tokio().map(|b| b.build()) {
+                Ok(r) => Arc::new(r),
+                Err(err) => {
+                    tracing::warn!(%err, "no system DNS resolver, destination lookups disabled");
+                    return;
+                }
+            };
+            let asn_cache: Arc<Mutex<HashMap<u32, String>>> = Arc::default();
             let gate = Arc::new(Semaphore::new(8));
             let mut tick = tokio::time::interval(Duration::from_secs(180));
             loop {
@@ -64,10 +73,11 @@ pub fn spawn(store: Store, labels: IpLabels, ptr_lookup: bool) {
                 let mut jobs = Vec::new();
                 for ip in ips {
                     let permit = gate.clone().acquire_owned().await;
-                    let store = store.clone();
+                    let (store, resolver, cache) =
+                        (store.clone(), resolver.clone(), asn_cache.clone());
                     jobs.push(tokio::spawn(async move {
                         let _permit = permit;
-                        resolve_and_save(&store, &ip).await;
+                        resolve_and_save(&store, &resolver, &cache, &ip).await;
                     }));
                 }
                 for job in jobs {
@@ -78,34 +88,87 @@ pub fn spawn(store: Store, labels: IpLabels, ptr_lookup: bool) {
     }
 }
 
-async fn resolve_and_save(store: &Store, ip: &str) {
+async fn txt(resolver: &TokioResolver, name: &str) -> Option<String> {
+    let answer = tokio::time::timeout(Duration::from_secs(3), resolver.txt_lookup(name))
+        .await
+        .ok()?
+        .ok()?;
+    let rec = answer.iter().next()?;
+    Some(
+        rec.txt_data()
+            .iter()
+            .map(|d| String::from_utf8_lossy(d).into_owned())
+            .collect::<String>(),
+    )
+}
+
+/// Who owns the address's network (Team Cymru DNS service): `(AS number, organisation)`.
+async fn asn_owner(
+    resolver: &TokioResolver,
+    cache: &Mutex<HashMap<u32, String>>,
+    ip: &str,
+) -> Option<(u32, String)> {
+    let origin = txt(resolver, &classify::cymru_origin_name(ip)?).await?;
+    let asn = classify::parse_cymru_origin(&origin)?;
+    if let Some(org) = cache.lock().await.get(&asn) {
+        return Some((asn, org.clone()));
+    }
+    let org = classify::parse_cymru_asn(&txt(resolver, &format!("AS{asn}.asn.cymru.com")).await?)?;
+    cache.lock().await.insert(asn, org.clone());
+    Some((asn, org))
+}
+
+/// Name an address: reverse DNS when it matches a known service, otherwise the network owner
+/// (ASN), otherwise whatever the reverse name says. Misses are stored too and retried daily.
+async fn resolve_and_save(
+    store: &Store,
+    resolver: &TokioResolver,
+    cache: &Mutex<HashMap<u32, String>>,
+    ip: &str,
+) {
     let Ok(addr) = ip.parse::<IpAddr>() else {
         return;
     };
-    let lookup = tokio::time::timeout(
-        Duration::from_secs(3),
-        tokio::task::spawn_blocking(move || dns_lookup::lookup_addr(&addr)),
-    )
-    .await;
-    // Remember misses too, so the same address is not asked again every round.
-    let host = match lookup {
-        Ok(Ok(Ok(host))) if host != ip => Some(host),
-        _ => None,
-    };
-    let (app, category) = match host.as_deref() {
-        Some(h) => match classify::classify_host(h) {
-            Some((a, c)) => (a.to_string(), c.to_string()),
-            None => (
-                classify::registrable_domain(h),
-                "Unclassified (host)".into(),
-            ),
-        },
-        None => ("Unknown host".into(), "Unclassified".into()),
-    };
-    if let Err(err) = store
-        .save_ip_label(ip, host.as_deref(), &app, &category, "ptr")
+    let ptr = tokio::time::timeout(Duration::from_secs(3), resolver.reverse_lookup(addr))
         .await
-    {
+        .ok()
+        .and_then(|r| r.ok())
+        .and_then(|r| {
+            r.iter()
+                .next()
+                .map(|n| n.to_string().trim_end_matches('.').to_string())
+        })
+        .filter(|h| !h.is_empty() && h != ip);
+    if let Some(h) = ptr.as_deref() {
+        if let Some((a, c)) = classify::classify_host(h) {
+            save(store, ip, ptr.as_deref(), a, c, "ptr").await;
+            return;
+        }
+    }
+    if let Some((asn, org)) = asn_owner(resolver, cache, ip).await {
+        let (app, cat) = classify::classify_asn(&org);
+        let host = ptr.clone().unwrap_or_else(|| format!("AS{asn} {org}"));
+        save(store, ip, Some(&host), &app, &cat, "asn").await;
+        return;
+    }
+    match ptr.as_deref() {
+        Some(h) => {
+            save(
+                store,
+                ip,
+                Some(h),
+                &classify::registrable_domain(h),
+                "Unclassified (host)",
+                "ptr",
+            )
+            .await
+        }
+        None => save(store, ip, None, "Unknown host", "Unclassified", "ptr").await,
+    }
+}
+
+async fn save(store: &Store, ip: &str, host: Option<&str>, app: &str, cat: &str, source: &str) {
+    if let Err(err) = store.save_ip_label(ip, host, app, cat, source).await {
         tracing::warn!(%err, "saving destination label failed");
     }
 }

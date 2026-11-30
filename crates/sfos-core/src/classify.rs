@@ -248,6 +248,110 @@ pub fn is_public_ip(ip: &str) -> bool {
     }
 }
 
+/// (keyword in the AS organisation name, application, category), matched case-insensitively.
+const ASN_ORGS: &[(&str, &str, &str)] = &[
+    ("GOOGLE", "Google", "Business Applications"),
+    ("YOUTUBE", "YouTube", "Streaming Media"),
+    ("AMAZON", "Amazon AWS", "Cloud Hosting"),
+    ("MICROSOFT", "Microsoft", "Business Applications"),
+    ("AKAMAI", "Akamai", "Content Delivery"),
+    ("CLOUDFLARE", "Cloudflare", "Content Delivery"),
+    ("FASTLY", "Fastly", "Content Delivery"),
+    (
+        "FACEBOOK",
+        "Meta (Facebook/WhatsApp/Instagram)",
+        "Social Networking",
+    ),
+    (
+        "META PLATFORMS",
+        "Meta (Facebook/WhatsApp/Instagram)",
+        "Social Networking",
+    ),
+    ("NETFLIX", "Netflix", "Streaming Media"),
+    ("APPLE", "Apple", "Software Updates"),
+    ("TIKTOK", "TikTok", "Social Networking"),
+    ("BYTEDANCE", "TikTok", "Social Networking"),
+    ("TWITTER", "X (Twitter)", "Social Networking"),
+    ("SNAP", "Snapchat", "Social Networking"),
+    ("TELEGRAM", "Telegram", "Instant Messaging"),
+    ("ZOOM", "Zoom", "Video Conferencing"),
+    ("DROPBOX", "Dropbox", "Cloud Storage"),
+    ("GITHUB", "GitHub", "Software Development"),
+    ("VALVE", "Steam", "Games"),
+    ("RIOT", "Riot Games", "Games"),
+    ("EPIC GAMES", "Epic Games", "Games"),
+    ("SONY", "PlayStation", "Games"),
+    ("DIGITALOCEAN", "DigitalOcean", "Cloud Hosting"),
+    ("OVH", "OVH", "Cloud Hosting"),
+    ("HETZNER", "Hetzner", "Cloud Hosting"),
+    ("LINODE", "Linode", "Cloud Hosting"),
+    ("ORACLE", "Oracle Cloud", "Cloud Hosting"),
+    ("ALIBABA", "Alibaba Cloud", "Cloud Hosting"),
+    ("TENCENT", "Tencent", "Cloud Hosting"),
+    ("EDGECAST", "Edgecast", "Content Delivery"),
+    ("LIMELIGHT", "Limelight", "Content Delivery"),
+    ("PTCL", "PTCL", "ISP / Telecom"),
+    ("TRANSWORLD", "Transworld", "ISP / Telecom"),
+    ("WATEEN", "Wateen", "ISP / Telecom"),
+    ("NAYATEL", "Nayatel", "ISP / Telecom"),
+    ("ZONG", "Zong", "ISP / Telecom"),
+    ("JAZZ", "Jazz", "ISP / Telecom"),
+];
+
+/// Application and category from an AS organisation name such as `GOOGLE, US`. Unknown
+/// organisations are returned as their own name so the page still says whose network it is.
+pub fn classify_asn(org: &str) -> (String, String) {
+    let upper = org.to_ascii_uppercase();
+    for (kw, app, cat) in ASN_ORGS {
+        if upper.contains(kw) {
+            return ((*app).to_string(), (*cat).to_string());
+        }
+    }
+    let name = org.split(',').next().unwrap_or(org).trim();
+    let name = if name.is_empty() {
+        "Unknown network"
+    } else {
+        name
+    };
+    (name.to_string(), "Unclassified (network)".to_string())
+}
+
+/// Team Cymru origin-lookup name for an address (`1.2.3.4` -> `4.3.2.1.origin.asn.cymru.com`).
+pub fn cymru_origin_name(ip: &str) -> Option<String> {
+    match ip.parse::<IpAddr>().ok()? {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            Some(format!(
+                "{}.{}.{}.{}.origin.asn.cymru.com",
+                o[3], o[2], o[1], o[0]
+            ))
+        }
+        IpAddr::V6(v6) => {
+            let mut nibbles = String::new();
+            for b in v6.octets().iter().rev() {
+                nibbles.push_str(&format!("{:x}.{:x}.", b & 0xf, b >> 4));
+            }
+            Some(format!("{nibbles}origin6.asn.cymru.com"))
+        }
+    }
+}
+
+/// First AS number of an origin answer: `15169 | 142.250.0.0/15 | US | arin | 2012-05-24`.
+pub fn parse_cymru_origin(txt: &str) -> Option<u32> {
+    txt.split('|')
+        .next()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Organisation of an AS answer: `15169 | US | arin | 2000-03-30 | GOOGLE, US`.
+pub fn parse_cymru_asn(txt: &str) -> Option<String> {
+    let org = txt.split('|').nth(4)?.trim();
+    (!org.is_empty()).then(|| org.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +421,35 @@ mod tests {
         for ip in ["8.8.8.8", "142.250.1.1", "2606:4700::1111"] {
             assert!(is_public_ip(ip), "{ip}");
         }
+    }
+
+    #[test]
+    fn asn_helpers() {
+        assert_eq!(
+            cymru_origin_name("1.2.3.4").as_deref(),
+            Some("4.3.2.1.origin.asn.cymru.com")
+        );
+        assert!(cymru_origin_name("2606:4700::1111")
+            .unwrap()
+            .ends_with(".origin6.asn.cymru.com"));
+        assert_eq!(cymru_origin_name("nope"), None);
+        assert_eq!(
+            parse_cymru_origin("15169 | 142.250.0.0/15 | US | arin | 2012-05-24"),
+            Some(15169)
+        );
+        assert_eq!(parse_cymru_origin("15169 17676 | x"), Some(15169));
+        assert_eq!(
+            parse_cymru_asn("15169 | US | arin | 2000-03-30 | GOOGLE, US").as_deref(),
+            Some("GOOGLE, US")
+        );
+        assert_eq!(parse_cymru_asn("15169 | US"), None);
+        assert_eq!(
+            classify_asn("AMAZON-02, US"),
+            ("Amazon AWS".into(), "Cloud Hosting".into())
+        );
+        assert_eq!(
+            classify_asn("ACME-NET Acme Ltd, PK"),
+            ("ACME-NET Acme Ltd".into(), "Unclassified (network)".into())
+        );
     }
 }

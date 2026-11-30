@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.6.2]
+
+### Added
+- Destinations show who is talking: top user and source IP per destination, a "+N more" count, and a click-through list of every user/source address with ports and volume (user names are aliased for masked viewers).
+- Destinations are named by network owner when reverse DNS says nothing (CDN and cloud addresses usually have no useful PTR): the address's AS organisation is looked up through Team Cymru's DNS service and mapped to an application and category (Google, Amazon AWS, Cloudflare, Meta, TikTok, PTCL, ...); unknown owners show their own name. Uses the system DNS resolver; `PTR_LOOKUP=false` turns off both lookups. Migration 0031 re-queues earlier unresolved addresses; unresolved ones are retried daily.
+
 ## [1.6.1]
 
 ### Fixed

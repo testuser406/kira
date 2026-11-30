@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { fmtBytes, fmtNumber } from "../format";
 import { Badge, Button, Card, CardHeader, Empty } from "./ui";
 
@@ -6,7 +6,9 @@ interface Dest {
   ip: string; host: string | null; app: string | null; category: string | null; source: string | null;
   country: string | null; port: number | null; protocol: string | null; service: string | null;
   connections: number; bytes: number; users: number;
+  sources: number; top_user: string | null; top_src_ip: string | null;
 }
+interface Src { user: string | null; src_ip: string | null; connections: number; bytes: number; ports: number[] }
 
 const WINDOWS: [number, string][] = [[15, "15 min"], [60, "1 hour"], [180, "3 hours"], [360, "6 hours"]];
 
@@ -28,7 +30,19 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [appName, setAppName] = useState("");
   const [category, setCategory] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [srcs, setSrcs] = useState<Src[] | null>(null);
   const abort = useRef<AbortController | null>(null);
+
+  const toggle = async (ip: string) => {
+    if (open === ip) { setOpen(null); return; }
+    setOpen(ip); setSrcs(null);
+    try {
+      const q = new URLSearchParams({ ip, minutes: String(minutes) });
+      if (tenant) q.set("tenant", tenant);
+      setSrcs((await json<{ items: Src[] }>(`/api/v1/traffic/destinations/sources?${q}`)).items);
+    } catch (err) { setError((err as Error).message); }
+  };
 
   const load = useCallback(async () => {
     abort.current?.abort();
@@ -88,15 +102,20 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="text-[11px] uppercase tracking-wider text-slate-500">
-                <tr><th className="px-4 py-2">Destination</th><th className="px-2">Identified as</th><th className="px-2">Port</th><th className="px-2">Country</th>
-                  <th className="px-2 text-right">Traffic</th><th className="px-2 text-right">Conns</th><th className="px-2 text-right">Users</th><th className="px-4" /></tr>
+                <tr><th className="px-4 py-2">Destination</th><th className="px-2">Source</th><th className="px-2">Identified as</th><th className="px-2">Port</th><th className="px-2">Country</th>
+                  <th className="px-2 text-right">Traffic</th><th className="px-2 text-right">Conns</th><th className="px-2 text-right">Sources</th><th className="px-4" /></tr>
               </thead>
               <tbody>
                 {rows.map((r) => {
                   const key = `${r.ip}:${r.port ?? ""}`;
                   return (
-                    <tr key={key} className="border-t border-white/[0.05] align-top text-slate-300">
-                      <td className="px-4 py-2"><div className="font-mono">{r.ip}</div>{r.host ? <div className="text-[11px] text-slate-500">{r.host}</div> : null}</td>
+                    <Fragment key={key}>
+                    <tr className="border-t border-white/[0.05] align-top text-slate-300">
+                      <td className="px-4 py-2"><button type="button" className="font-mono text-sky-300 hover:underline" onClick={() => void toggle(r.ip)} aria-expanded={open === r.ip}>{r.ip}</button>{r.host ? <div className="text-[11px] text-slate-500">{r.host}</div> : null}</td>
+                      <td className="px-2 py-2">
+                        <div>{r.top_user ?? "-"}</div>
+                        <div className="font-mono text-[11px] text-slate-500">{r.top_src_ip ?? ""}{r.sources > 1 ? ` +${r.sources - 1} more` : ""}</div>
+                      </td>
                       <td className="px-2 py-2">
                         {editing === r.ip ? (
                           <div className="flex flex-wrap gap-1.5">
@@ -116,7 +135,7 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
                       <td className="px-2 py-2">{r.country ?? "-"}</td>
                       <td className="px-2 py-2 text-right">{fmtBytes(r.bytes)}</td>
                       <td className="px-2 py-2 text-right">{fmtNumber(r.connections)}</td>
-                      <td className="px-2 py-2 text-right">{fmtNumber(r.users)}</td>
+                      <td className="px-2 py-2 text-right">{fmtNumber(r.sources)}</td>
                       <td className="whitespace-nowrap px-4 py-2 text-right">
                         {editing === r.ip ? (
                           <><Button size="sm" onClick={() => void save(r.ip)}>Save</Button> <Button size="sm" variant="secondary" onClick={() => setEditing(null)}>Cancel</Button></>
@@ -126,6 +145,19 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
                         )}
                       </td>
                     </tr>
+                    {open === r.ip ? (
+                      <tr className="bg-white/[0.02]"><td colSpan={9} className="px-4 py-2">
+                        {srcs === null ? <span className="text-slate-500">Loading...</span> : srcs.length === 0 ? <span className="text-slate-500">No sources in this window.</span> : (
+                          <table className="w-full text-xs text-slate-400">
+                            <thead className="text-[11px] uppercase text-slate-500"><tr><th className="text-left">User</th><th className="text-left">Source IP</th><th className="text-left">Ports</th><th className="text-right">Traffic</th><th className="text-right">Conns</th></tr></thead>
+                            <tbody>{srcs.map((x, i) => (
+                              <tr key={i}><td>{x.user ?? "-"}</td><td className="font-mono">{x.src_ip ?? "-"}</td><td>{x.ports.join(", ")}</td><td className="text-right">{fmtBytes(x.bytes)}</td><td className="text-right">{fmtNumber(x.connections)}</td></tr>
+                            ))}</tbody>
+                          </table>
+                        )}
+                      </td></tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>

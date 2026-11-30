@@ -21,6 +21,18 @@ pub struct Destination {
     pub connections: i64,
     pub bytes: i64,
     pub users: i64,
+    pub sources: i64,
+    pub top_user: Option<String>,
+    pub top_src_ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DestinationSource {
+    pub user: Option<String>,
+    pub src_ip: Option<String>,
+    pub connections: i64,
+    pub bytes: i64,
+    pub ports: Vec<i32>,
 }
 
 impl Store {
@@ -111,7 +123,9 @@ impl Store {
                 "SELECT host(e.dst_ip) FROM events e
                  WHERE e.category_group = 'firewall' AND e.dst_ip IS NOT NULL
                    AND e.ts >= now() - make_interval(mins => $1::int)
-                   AND NOT EXISTS (SELECT 1 FROM ip_labels l WHERE l.ip = host(e.dst_ip))
+                   AND NOT EXISTS (SELECT 1 FROM ip_labels l WHERE l.ip = host(e.dst_ip)
+                       AND NOT (l.source IN ('ptr', 'asn') AND l.category LIKE 'Unclassified%'
+                                AND l.seen_at < now() - interval '1 day'))
                  GROUP BY 1
                  ORDER BY sum(coalesce(e.sent_bytes, 0) + coalesce(e.recv_bytes, 0)) DESC
                  LIMIT $2",
@@ -150,7 +164,9 @@ impl Store {
                 "SELECT host(e.dst_ip) AS ip, l.host, l.app, l.category, l.source,
                         max(e.dst_country), e.dst_port, max(e.protocol),
                         count(*), sum(coalesce(e.sent_bytes, 0) + coalesce(e.recv_bytes, 0))::bigint,
-                        count(DISTINCT e.user_name)
+                        count(DISTINCT e.user_name), count(DISTINCT e.src_ip),
+                        mode() WITHIN GROUP (ORDER BY NULLIF(e.user_name, '')),
+                        mode() WITHIN GROUP (ORDER BY host(e.src_ip))
                  FROM events e
                  LEFT JOIN ip_labels l ON l.ip = host(e.dst_ip)
                  WHERE e.tenant_id = $1 AND e.category_group = 'firewall' AND e.dst_ip IS NOT NULL
@@ -189,7 +205,49 @@ impl Store {
                     connections: r.get(8),
                     bytes: r.get(9),
                     users: r.get(10),
+                    sources: r.get(11),
+                    top_user: r.get(12),
+                    top_src_ip: r.get(13),
                 }
+            })
+            .collect())
+    }
+
+    /// Who talked to one destination: users / source addresses by volume.
+    pub async fn destination_sources(
+        &self,
+        tenant: Uuid,
+        ip: &str,
+        minutes: i64,
+        limit: i64,
+    ) -> Result<Vec<DestinationSource>> {
+        let client = self.pool().get().await?;
+        let rows = client
+            .query(
+                "SELECT NULLIF(e.user_name, ''), host(e.src_ip), count(*),
+                        sum(coalesce(e.sent_bytes, 0) + coalesce(e.recv_bytes, 0))::bigint,
+                        array_agg(DISTINCT e.dst_port) FILTER (WHERE e.dst_port IS NOT NULL)
+                 FROM events e
+                 WHERE e.tenant_id = $1 AND e.category_group = 'firewall'
+                   AND host(e.dst_ip) = $2
+                   AND e.ts >= now() - make_interval(mins => $3::int)
+                 GROUP BY 1, 2 ORDER BY 4 DESC NULLS LAST LIMIT $4",
+                &[
+                    &tenant,
+                    &ip,
+                    &(minutes.clamp(1, 360) as i32),
+                    &limit.clamp(1, 200),
+                ],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| DestinationSource {
+                user: r.get(0),
+                src_ip: r.get(1),
+                connections: r.get(2),
+                bytes: r.get::<_, Option<i64>>(3).unwrap_or(0),
+                ports: r.get::<_, Option<Vec<i32>>>(4).unwrap_or_default(),
             })
             .collect())
     }

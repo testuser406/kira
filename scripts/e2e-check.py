@@ -280,6 +280,8 @@ def main():
     check("template-based custom reports are preconfigured", st == 200 and len(cr.get("reports", [])) >= 10, f"{st}")
     st, dst = admin.call("GET", "/api/v1/traffic/destinations?minutes=60&unclassified=true")
     check("destinations list answers", st == 200 and isinstance(dst.get("items"), list), f"{st} {dst}")
+    st, so = admin.call("GET", "/api/v1/traffic/destinations/sources?ip=203.0.113.1&minutes=60")
+    check("destination sources answer", st == 200 and isinstance(so.get("items"), list), f"{st} {so}")
     check("label rejects private address", admin.call("POST", "/api/v1/traffic/labels", {"ip": "10.0.0.1", "app": "x"})[0] == 400)
     st, _ = admin.call("POST", "/api/v1/traffic/labels", {"ip": "203.0.113.77", "app": "E2E Service", "category": "Custom"})
     check("manual label saved", st == 200, f"{st}")

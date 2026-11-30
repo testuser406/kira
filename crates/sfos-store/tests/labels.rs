@@ -36,6 +36,14 @@ async fn labels_learn_from_web_and_report_destinations() {
     .await
     .expect("seed events");
 
+    c.execute(
+        "UPDATE events SET src_ip = (CASE user_name WHEN 'alice' THEN '10.0.0.1' ELSE '10.0.0.2' END)::inet
+         WHERE tenant_id = $1",
+        &[&t.id],
+    )
+    .await
+    .expect("sources");
+
     let learned = store.learn_ip_labels_from_web(20).await.expect("learn");
     assert_eq!(learned, 2, "private destinations are skipped");
     let labels = store.load_ip_labels().await.expect("labels");
@@ -85,6 +93,15 @@ async fn labels_learn_from_web_and_report_destinations() {
     assert_eq!(all[0].bytes, 1000);
     assert_eq!(all[1].users, 2);
     assert_eq!(all[1].service, None);
+    assert_eq!(all[1].sources, 2);
+    assert_eq!(all[1].top_src_ip.as_deref(), Some("10.0.0.1"));
+    assert_eq!(all[0].top_user.as_deref(), Some("alice"));
+    let who = store
+        .destination_sources(t.id, "192.0.2.50", 60, 10)
+        .await
+        .expect("sources");
+    assert_eq!(who.len(), 2);
+    assert_eq!(who[0].ports, vec![4443]);
     let unknown = store
         .top_destinations(t.id, 60, 50, true)
         .await
