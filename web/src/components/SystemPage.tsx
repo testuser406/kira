@@ -6,6 +6,7 @@ interface Hint { severity: "error" | "warn" | "info"; title: string; detail: str
 interface Health {
   status: "ok" | "warn" | "error";
   database: { ok: boolean; size_bytes: number };
+  disk?: { mount: string; total_bytes: number; free_bytes: number; free_pct: number } | null;
   last_event_at: string | null;
   last_event_age_secs: number | null;
   events_last_1m: number; events_last_5m: number; events_last_60m: number;
@@ -225,7 +226,7 @@ export function SystemPage() {
                 ))}
               </div>
             ) : <p className="px-5 py-4 text-sm text-slate-500">Collector is not reachable.</p>}
-            <p className="px-5 pb-4 text-xs text-slate-500">Database size {fmtBytes(h.database.size_bytes)} · for a full automatic check run <code className="text-sky-200">.\scripts\windows\kira.ps1 doctor</code></p>
+            <p className="px-5 pb-4 text-xs text-slate-500">Database size {fmtBytes(h.database.size_bytes)}{h.disk ? ` · disk ${h.disk.mount} ${fmtBytes(h.disk.free_bytes)} free (${h.disk.free_pct.toFixed(0)}%)` : ""} · for a full automatic check run <code className="text-sky-200">.\scripts\windows\kira.ps1 doctor</code></p>
           </Card>
           <PrivacySetting />
           <ApiTokensCard />

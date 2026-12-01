@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.10.0]
+
+### Added
+- Disk-space warnings: System health shows free space on the disk Kira runs from (`DISK_PATH` in `kira.env` points it at another disk, for example where PostgreSQL stores data) and raises a warning below 10% and an error below 5% with what to do about it. New "Low disk space" alert rule (threshold = percent free, default 10) delivers it by e-mail/webhook (migration 0035).
+
 ## [1.9.0]
 
 ### Added

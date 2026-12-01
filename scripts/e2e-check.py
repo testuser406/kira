@@ -342,6 +342,12 @@ def main():
     for i in mine:
         admin.call("DELETE", f"/api/v1/watchlist?id={i['id']}")
 
+    # ---- disk space (v1.10)
+    st, sh = admin.call("GET", "/api/v1/system/health")
+    check("health reports disk usage", st == 200 and "disk" in sh, f"{st}")
+    d = sh.get("disk")
+    check("disk numbers are sane", d is None or 0 <= d["free_pct"] <= 100, f"{d}")
+
     # ---- share links
     st, sh = admin.call("POST", "/api/v1/reports/share", {"type": "executive", "from": "24h", "format": "pdf", "days": 1})
     check("share link created", st == 200 and sh.get("url", "").startswith("/share/"), f"{st} {sh}")

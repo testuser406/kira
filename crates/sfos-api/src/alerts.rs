@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{send_email, ApiError, AppState};
 
-pub const CONDITIONS: [&str; 11] = [
+pub const CONDITIONS: [&str; 12] = [
     "threat",
     "blocked_category",
     "large_transfer",
@@ -22,6 +22,7 @@ pub const CONDITIONS: [&str; 11] = [
     "portscan",
     "intel_match",
     "watchlist",
+    "disk_low",
 ];
 
 /// Returns a message when the rule's condition holds right now.
@@ -43,6 +44,19 @@ pub async fn check(
         )
     };
     Ok(match rule.condition_type.as_str() {
+        "disk_low" => {
+            let min_pct = num(&rule.threshold, 10) as f64;
+            crate::system::disk_usage().and_then(|d| {
+                (d.free_pct < min_pct).then(|| {
+                    format!(
+                        "Only {:.1}% ({}) free on {} (alert below {min_pct}%)",
+                        d.free_pct,
+                        crate::summary::fmt_bytes(d.free_bytes as f64),
+                        d.mount
+                    )
+                })
+            })
+        }
         "threat" => {
             let t = num(&rule.threshold, 1);
             let n = sum("SELECT sum(events)::bigint FROM minute_rollups WHERE tenant_id = $1 AND dimension = 'group' AND key = 'threat' AND bucket >= $2").await?;

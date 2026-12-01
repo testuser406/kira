@@ -28,6 +28,37 @@ async fn ingest_metrics() -> Option<Value> {
         .ok()
 }
 
+/// Free space on the disk Kira runs from (`DISK_PATH` overrides the working directory, handy when
+/// PostgreSQL's data lives elsewhere).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DiskInfo {
+    pub mount: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub free_pct: f64,
+}
+
+pub fn disk_usage() -> Option<DiskInfo> {
+    let path = std::env::var("DISK_PATH")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())?;
+    let path = path.canonicalize().unwrap_or(path);
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disk = disks
+        .list()
+        .iter()
+        .filter(|d| path.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())?;
+    let (total, free) = (disk.total_space(), disk.available_space());
+    (total > 0).then(|| DiskInfo {
+        mount: disk.mount_point().display().to_string(),
+        total_bytes: total,
+        free_bytes: free,
+        free_pct: free as f64 * 100.0 / total as f64,
+    })
+}
+
 pub async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let db_ok = state.store.ping().await.is_ok();
     let tenant = match state.default_slug.as_deref() {
@@ -100,6 +131,33 @@ pub async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiErr
                 "If it keeps failing, read the newest .runtime\\logs\\postgres*.log",
             ],
         ));
+    }
+    let disk = disk_usage();
+    if let Some(d) = &disk {
+        let level = if d.free_pct < 5.0 {
+            Some("error")
+        } else if d.free_pct < 10.0 {
+            Some("warn")
+        } else {
+            None
+        };
+        if let Some(level) = level {
+            hints.push(hint(
+                level,
+                "Disk space is running low",
+                &format!(
+                    "Only {:.1}% ({}) is free on {}. PostgreSQL stops accepting writes when the disk is full, and logs are lost.",
+                    d.free_pct,
+                    crate::summary::fmt_bytes(d.free_bytes as f64),
+                    d.mount
+                ),
+                &["Get-PSDrive   # free space per drive", r".\scripts\windows\kira.ps1 backup   # then move old backups off this disk"],
+                &[
+                    "Settings > Retention: keep fewer days of detail (the storage estimate shows the saving)",
+                    "Move or delete old backups and unrelated large files, or point Kira at a bigger disk",
+                ],
+            ));
+        }
     }
     match &ingest {
         None => hints.push(hint("error", "Collector (sfos-ingest) is not running",
@@ -182,6 +240,7 @@ pub async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiErr
         "status": status,
         "generated_at": now,
         "database": { "ok": db_ok, "size_bytes": db_size },
+        "disk": disk,
         "last_event_at": last_event,
         "last_event_age_secs": age,
         "last_minute_rollup": last_rollup,
@@ -266,4 +325,18 @@ pub async fn prometheus(
         out,
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+
+    #[test]
+    fn disk_usage_is_consistent_when_available() {
+        // Containers without a mount table report None; otherwise the numbers must add up.
+        if let Some(d) = disk_usage() {
+            assert!(d.total_bytes > 0 && d.free_bytes <= d.total_bytes);
+            assert!((0.0..=100.0).contains(&d.free_pct));
+        }
+    }
 }

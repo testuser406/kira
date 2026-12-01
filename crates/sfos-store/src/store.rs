@@ -137,6 +137,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0034_devices_watchlists",
         include_str!("../migrations/0034_devices_watchlists.sql"),
     ),
+    (
+        "0035_disk_alert",
+        include_str!("../migrations/0035_disk_alert.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).
