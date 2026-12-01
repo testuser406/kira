@@ -16,6 +16,7 @@ mod settings;
 mod share;
 mod summary;
 mod system;
+mod tls;
 mod tokens;
 mod traffic;
 mod watch;
@@ -404,6 +405,10 @@ async fn main() -> Result<()> {
         .layer(axum::middleware::from_fn(settings::security_headers))
         .layer(axum::middleware::from_fn(settings::slow_log))
         .with_state(state);
+
+    if let Some(tls_cfg) = tls::TlsConfig::from_env()? {
+        tls::serve(tls_cfg, app.clone()).await?;
+    }
 
     let listener = TcpListener::bind(addr)
         .await

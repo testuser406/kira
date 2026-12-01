@@ -5,7 +5,7 @@ pipeline (noise filtering + IP->user resolution) using real SFOS-shaped syslog.
   python3 scripts/e2e-check.py --api http://127.0.0.1:8080 --collector http://127.0.0.1:8081 \
       --syslog 127.0.0.1:5514 --user admin --password '...' [--drop-noise conn_start,ip_spoof_broadcast]
 """
-import argparse, http.cookiejar, json, socket, sys, time, urllib.error, urllib.request
+import argparse, http.cookiejar, ssl, json, socket, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,6 +67,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", required=True)
     ap.add_argument("--collector", required=True)
+    ap.add_argument("--https", default="", help="HTTPS base URL when TLS_ADDR is set")
     ap.add_argument("--syslog", required=True, help="host:port (TCP)")
     ap.add_argument("--user", default="admin")
     ap.add_argument("--password", required=True)
@@ -341,6 +342,18 @@ def main():
     check("watch item normalised", st == 200 and len(mine) == 1, f"{st} {wl}")
     for i in mine:
         admin.call("DELETE", f"/api/v1/watchlist?id={i['id']}")
+
+    # ---- built-in HTTPS (v1.11)
+    if a.https:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE  # self-signed on purpose
+        try:
+            with urllib.request.urlopen(a.https + "/healthz", timeout=20, context=ctx) as r:
+                body = json.loads(r.read())
+                check("https serves the dashboard API", r.status == 200 and body.get("database") is True, f"{r.status} {body}")
+        except Exception as e:  # noqa: BLE001
+            check("https serves the dashboard API", False, str(e))
 
     # ---- disk space (v1.10)
     st, sh = admin.call("GET", "/api/v1/system/health")

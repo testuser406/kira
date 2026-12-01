@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.11.0]
+
+### Added
+- Built-in HTTPS: set `TLS_ADDR` (for example `0.0.0.0:8443`) in `kira.env` and the dashboard is also served over TLS next to the plain port. Use your own certificate (`TLS_CERT` / `TLS_KEY`, PEM) or leave them empty and Kira creates a self-signed one once in `TLS_DIR` (valid for localhost, this PC's name and `TLS_NAMES`; browsers warn until it is trusted). The plain port stays for scripts and health checks. Set `COOKIE_SECURE=true` once everyone uses the https address. Windows firewall: open the TLS port yourself (the `firewall` command still opens 8080 and 5514).
+
 ## [1.10.0]
 
 ### Added
