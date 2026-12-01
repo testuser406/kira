@@ -1,6 +1,10 @@
 mod alerts;
 mod api;
 mod auth;
+/// Database tests share one Postgres; creating partitions concurrently races, so they take turns.
+#[cfg(test)]
+pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 mod firewalls;
 mod investigate;
 mod live;

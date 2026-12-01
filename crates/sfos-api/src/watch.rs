@@ -405,6 +405,7 @@ mod tests {
             eprintln!("TEST_DATABASE_URL not set; skipping");
             return;
         };
+        let _db = crate::DB_LOCK.lock().await;
         let store = sfos_store::Store::connect(&url, 4).expect("connect");
         store.migrate().await.expect("migrate");
         store.ensure_partitions(2).await.expect("partitions");
