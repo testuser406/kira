@@ -67,7 +67,7 @@ jobs:
       DROP_NOISE: conn_start,ip_spoof_broadcast
       API_ADDR: 127.0.0.1:8080
       TLS_ADDR: 127.0.0.1:8443
-      TLS_DIR: ${{ runner.temp }}/kira-tls
+      TLS_DIR: /tmp/kira-tls
       SYSLOG_UDP_ADDR: 127.0.0.1:5514
       SYSLOG_TCP_ADDR: 127.0.0.1:5514
       HEALTH_ADDR: 127.0.0.1:8081
