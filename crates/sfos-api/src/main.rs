@@ -11,6 +11,7 @@ mod live;
 mod productivity;
 mod query;
 mod report;
+mod safeguard;
 mod security;
 mod settings;
 mod share;
@@ -282,6 +283,16 @@ async fn main() -> Result<()> {
             get(watch::list_watch)
                 .post(watch::add_watch)
                 .delete(watch::delete_watch),
+        )
+        .route("/api/v1/safeguarding", get(safeguard::report))
+        .route("/api/v1/safeguarding/groups", get(safeguard::list_groups))
+        .route(
+            "/api/v1/safeguarding/groups/{key}",
+            put(safeguard::set_group),
+        )
+        .route(
+            "/api/v1/safeguarding/terms",
+            axum::routing::post(safeguard::add_term).delete(safeguard::delete_term),
         )
         .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/api/v1/tokens/{id}", delete(tokens::delete))

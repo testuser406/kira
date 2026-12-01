@@ -4,7 +4,7 @@ import { useSession } from "./AuthGate";
 export type PageId =
   | "overview" | "bandwidth" | "productivity" | "security" | "vpn"
   | "reports" | "productivity_report" | "schedules" | "custom"
-  | "security_center" | "destinations" | "watch" | "firewalls" | "search" | "events" | "alerts" | "system" | "retention";
+  | "security_center" | "safeguarding" | "destinations" | "watch" | "firewalls" | "search" | "events" | "alerts" | "system" | "retention";
 
 type NavItem = { id: PageId; label: string; icon: string; title: string; desc: string; range?: boolean };
 export const NAV: { group: string; items: NavItem[] }[] = [
@@ -23,6 +23,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   ]},
   { group: "Security", items: [
     { id: "security_center", label: "Security Center", icon: "M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Zm0 5v4m0 3v.01", title: "Security Center", desc: "Anomalies, brute-force, port scans, threat intelligence and the attack timeline." },
+    { id: "safeguarding", label: "Safeguarding", icon: "M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10Z", title: "Safeguarding", desc: "Searches matched against self-harm, bullying, adult, extremism, weapons, drugs and bypass keyword groups." },
     { id: "watch", label: "Watchlist & Devices", icon: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", title: "Watchlist & Devices", desc: "Watch users, domains and search keywords; track devices by MAC address." },
     { id: "destinations", label: "Destinations", icon: "M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z", title: "Destinations", desc: "Where unclassified (non-DPI) traffic goes, with learned and manual labels." },
   ]},

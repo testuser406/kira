@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.15.0]
+
+### Added
+- Safeguarding: 7 built-in keyword groups (self-harm, bullying, adult, radicalisation, weapons, drugs, filter bypass)
+  matched against internet searches, with per-group on/off, custom terms and exclusions (group `*` applies to all).
+- Safeguarding page (matches per group, users ranked by hits, recent matches; names masked for non-admins),
+  `GET /api/v1/safeguarding`, `/groups`, `/terms`, a Security Center finding and a "Safeguarding hit" alert rule.
+
 ## [1.14.0]
 
 ### Added

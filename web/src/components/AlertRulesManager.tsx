@@ -15,6 +15,7 @@ const CONDITION_TYPES = [
   { value: "portscan", label: "Port scan (min findings/hour)" },
   { value: "intel_match", label: "Threat-intel match (min findings/hour)" },
   { value: "watchlist", label: "Watchlist hit (min findings/hour)" },
+  { value: "safeguarding", label: "Safeguarding hit (min findings/hour)" },
   { value: "disk_low", label: "Low disk space (alert below % free)" },
 ] as const;
 

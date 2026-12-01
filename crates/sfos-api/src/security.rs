@@ -107,6 +107,10 @@ pub async fn run_detectors(state: &AppState, tenant: Uuid, now: DateTime<Utc>) {
             "watchlist",
             crate::watch::detect_watchlist(&client, tenant, now).await,
         ),
+        (
+            "safeguarding",
+            crate::safeguard::detect_safeguard(&client, tenant, now).await,
+        ),
     ];
     for (name, r) in results {
         if let Err(e) = r {

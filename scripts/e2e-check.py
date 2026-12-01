@@ -343,6 +343,18 @@ def main():
     for i in mine:
         admin.call("DELETE", f"/api/v1/watchlist?id={i['id']}")
 
+    # ---- safeguarding (v1.15)
+    st, sg = admin.call("GET", "/api/v1/safeguarding?days=7")
+    check("safeguarding report answers", st == 200 and len(sg.get("groups", [])) >= 7, f"{st}")
+    check("unknown safeguarding group refused", admin.call("POST", "/api/v1/safeguarding/terms", {"group": "nope", "term": "abcd"})[0] == 400)
+    st, _ = admin.call("POST", "/api/v1/safeguarding/terms", {"group": "*", "term": "e2e-exclusion", "exclude": True})
+    check("safeguarding exclusion added", st == 200, f"{st}")
+    st, sc = admin.call("GET", "/api/v1/safeguarding/groups")
+    mine = [t for t in sc.get("terms", []) if t["term"] == "e2e-exclusion"]
+    check("safeguarding term listed", st == 200 and len(mine) == 1, f"{st}")
+    for t in mine:
+        admin.call("DELETE", f"/api/v1/safeguarding/terms?id={t['id']}")
+
     # ---- traffic categories (v1.12)
     st, tc = admin.call("GET", "/api/v1/traffic/categories?hours=24")
     check("traffic categories answer", st == 200 and isinstance(tc.get("categories"), list) and isinstance(tc.get("applications"), list), f"{st}")
