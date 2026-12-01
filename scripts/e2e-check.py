@@ -343,6 +343,10 @@ def main():
     for i in mine:
         admin.call("DELETE", f"/api/v1/watchlist?id={i['id']}")
 
+    # ---- traffic categories (v1.12)
+    st, tc = admin.call("GET", "/api/v1/traffic/categories?hours=24")
+    check("traffic categories answer", st == 200 and isinstance(tc.get("categories"), list) and isinstance(tc.get("applications"), list), f"{st}")
+
     # ---- built-in HTTPS (v1.11)
     if a.https:
         ctx = ssl.create_default_context()

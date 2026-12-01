@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.12.0]
+
+### Added
+- Traffic by category: firewall traffic is now rolled up by category (new `traffic_categories` rollup, filled from the firewall's own classification or the v1.6 destination/port inference) and shown at the top of the Destinations page as category and application bars by volume for 1 hour, 24 hours or 7 days. Web traffic keeps its web-category rollup, so Productivity numbers are unchanged. Only connections logged after the upgrade are categorised. API: `/api/v1/traffic/categories`.
+
 ## [1.11.0]
 
 ### Added

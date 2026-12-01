@@ -309,3 +309,60 @@ async fn firewall_sources_and_user_tenant_access() {
         .iter()
         .any(|t| t.slug == a.slug && t.last_event_at.is_none()));
 }
+
+#[tokio::test]
+async fn classified_firewall_traffic_gets_category_rollups() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let store = Store::connect(&url, 4).expect("connect");
+    store.migrate().await.expect("migrate");
+    store.ensure_partitions(2).await.expect("partitions");
+    let slug = format!("cat-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let t = store
+        .ensure_tenant(&slug, "Cat test")
+        .await
+        .expect("tenant");
+    let mk = |group, app: Option<&str>, cat: Option<&str>, bytes| sfos_core::Event {
+        ts: chrono::Utc::now(),
+        category_group: group,
+        action: Some(sfos_core::Action::Allowed),
+        application: app.map(Into::into),
+        application_category: cat.map(Into::into),
+        sent_bytes: Some(bytes),
+        recv_bytes: Some(0),
+        ..Default::default()
+    };
+    use sfos_core::CategoryGroup::{Firewall, Web};
+    store
+        .copy_events(
+            t.id,
+            &[
+                mk(Firewall, Some("YouTube"), Some("Streaming Media"), 700),
+                mk(Firewall, Some("RDP"), Some("Remote Access"), 100),
+                mk(Firewall, None, None, 50),
+                mk(Web, Some("Facebook"), Some("Social Networking"), 10),
+            ],
+        )
+        .await
+        .expect("copy");
+    let c = store.pool().get().await.expect("client");
+    let rows = c
+        .query(
+            "SELECT key, sum(bytes_up)::bigint FROM minute_rollups
+             WHERE tenant_id = $1 AND dimension = 'traffic_categories' GROUP BY key ORDER BY 1",
+            &[&t.id],
+        )
+        .await
+        .expect("rollups");
+    let got: Vec<(String, i64)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("Remote Access".to_string(), 100),
+            ("Streaming Media".to_string(), 700)
+        ],
+        "web events and unnamed traffic are not counted as traffic categories"
+    );
+}

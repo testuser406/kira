@@ -8,6 +8,8 @@ interface Dest {
   connections: number; bytes: number; users: number;
   sources: number; top_user: string | null; top_src_ip: string | null;
 }
+interface CatRow { key: string; events: number; bytes: number }
+const SPANS: [number, string][] = [[1, "1 hour"], [24, "24 hours"], [168, "7 days"]];
 interface Src { user: string | null; src_ip: string | null; connections: number; bytes: number; ports: number[] }
 
 const WINDOWS: [number, string][] = [[15, "15 min"], [60, "1 hour"], [180, "3 hours"], [360, "6 hours"]];
@@ -30,6 +32,8 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [appName, setAppName] = useState("");
   const [category, setCategory] = useState("");
+  const [span, setSpan] = useState(24);
+  const [cats, setCats] = useState<{ categories: CatRow[]; applications: CatRow[] } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [srcs, setSrcs] = useState<Src[] | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -59,6 +63,12 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
     }
   }, [minutes, onlyUnknown, tenant]);
 
+  useEffect(() => {
+    const q = new URLSearchParams({ hours: String(span) });
+    if (tenant) q.set("tenant", tenant);
+    json<{ categories: CatRow[]; applications: CatRow[] }>(`/api/v1/traffic/categories?${q}`).then(setCats).catch((err: Error) => setError(err.message));
+  }, [span, tenant]);
+
   useEffect(() => { void load(); return () => abort.current?.abort(); }, [load]);
 
   const save = async (ip: string) => {
@@ -79,6 +89,42 @@ export function DestinationsPage({ tenant }: { tenant: string }) {
 
   return (
     <div className="space-y-4">
+      <Card>
+        <CardHeader title="Traffic by category" hint="Firewall traffic grouped by what it is, using the firewall's own classification where it has one and the destination / port inference where it does not." />
+        <div className="space-y-3 px-4 pb-4 text-xs text-slate-300">
+          <div className="flex gap-1.5">
+            {SPANS.map(([h, label]) => (
+              <button key={h} type="button" aria-pressed={span === h} onClick={() => setSpan(h)}
+                className={`rounded-lg border px-3 py-1.5 ${span === h ? "border-emerald-400/60 bg-emerald-400/10 text-emerald-200" : "border-white/10 bg-white/[0.03] text-slate-300"}`}>{label}</button>
+            ))}
+          </div>
+          {cats === null ? <Empty title="Loading..." /> : cats.categories.length === 0 && cats.applications.length === 0 ? (
+            <Empty title="No classified traffic yet" hint="Categories appear for connections logged after the upgrade." />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {([["Categories", cats.categories], ["Applications / services", cats.applications]] as [string, CatRow[]][]).map(([title, list]) => {
+                const max = Math.max(1, ...list.map((r) => r.bytes));
+                return (
+                  <div key={title}>
+                    <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h4>
+                    <ul className="space-y-1">
+                      {list.slice(0, 12).map((r) => (
+                        <li key={r.key} className="grid grid-cols-[1fr_auto] items-center gap-2">
+                          <div className="relative h-6 overflow-hidden rounded bg-white/[0.04]">
+                            <div className="absolute inset-y-0 left-0 bg-sky-400/25" style={{ width: `${(r.bytes / max) * 100}%` }} />
+                            <span className="relative px-2 leading-6 text-slate-200">{r.key}</span>
+                          </div>
+                          <span className="w-28 text-right tabular-nums text-slate-400">{fmtBytes(r.bytes)} · {fmtNumber(r.events)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Card>
       <Card>
         <CardHeader
           title="Destinations"

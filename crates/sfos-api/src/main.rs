@@ -285,6 +285,7 @@ async fn main() -> Result<()> {
         )
         .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/api/v1/tokens/{id}", delete(tokens::delete))
+        .route("/api/v1/traffic/categories", get(traffic::categories))
         .route("/api/v1/traffic/destinations", get(traffic::destinations))
         .route(
             "/api/v1/traffic/destinations/sources",

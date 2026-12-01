@@ -143,3 +143,52 @@ pub async fn delete_label(
         .await;
     Ok(Json(json!({ "deleted": n })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CategoriesQuery {
+    pub tenant: Option<String>,
+    pub hours: Option<i64>,
+}
+
+/// GET /api/v1/traffic/categories?hours=24 - firewall traffic by category and application
+/// (named by the firewall, or inferred without DPI), by volume. Counts only, no user names.
+pub async fn categories(
+    State(state): State<AppState>,
+    Query(q): Query<CategoriesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let tenant = resolve_tenant(&state, q.tenant.as_deref()).await?;
+    let hours = q.hours.unwrap_or(24).clamp(1, 168);
+    let client = state.store.pool().get().await?;
+    let rank = |dim: &'static str, limit: i64| {
+        let client = &client;
+        let tid = tenant.id;
+        async move {
+            client
+                .query(
+                    "SELECT key, sum(events)::bigint, sum(bytes_up + bytes_down)::bigint
+                     FROM minute_rollups
+                     WHERE tenant_id = $1 AND dimension = $2
+                       AND bucket >= now() - make_interval(hours => $3::int)
+                     GROUP BY key ORDER BY 3 DESC NULLS LAST, 2 DESC LIMIT $4",
+                    &[&tid, &dim, &(hours as i32), &limit],
+                )
+                .await
+        }
+    };
+    let to_json = |rows: Vec<tokio_postgres::Row>| -> Vec<Value> {
+        rows.iter()
+            .map(|r| {
+                json!({
+                    "key": r.get::<_, String>(0),
+                    "events": r.get::<_, i64>(1),
+                    "bytes": r.get::<_, Option<i64>>(2).unwrap_or(0),
+                })
+            })
+            .collect()
+    };
+    let categories = to_json(rank("traffic_categories", 30).await?);
+    let applications = to_json(rank("applications", 30).await?);
+    Ok(Json(
+        json!({ "hours": hours, "categories": categories, "applications": applications }),
+    ))
+}

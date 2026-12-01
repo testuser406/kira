@@ -748,7 +748,7 @@ impl Store {
            COALESCE(sum(e.recv_bytes), 0)::bigint
     FROM (
         SELECT tenant_id, ts, action, sent_bytes, recv_bytes, category_group, category, domain,
-               application, fw_rule_name, dst_country, src_ip, threat_name, reason, vpn_tunnel, vpn_user, log_type,
+               application, application_category, fw_rule_name, dst_country, src_ip, threat_name, reason, vpn_tunnel, vpn_user, log_type,
                COALESCE(NULLIF(user_name, ''), host(src_ip)) AS uid,
                CASE WHEN category_group = 'web' THEN sfos_site(domain) END AS site
         FROM event_batch
@@ -762,6 +762,7 @@ impl Store {
             ('users', e.uid),
             ('applications', NULLIF(e.application, '')),
             ('categories', CASE WHEN e.category_group = 'web' THEN NULLIF(e.category, '') END),
+            ('traffic_categories', CASE WHEN e.category_group <> 'web' THEN NULLIF(e.application_category, '') END),
             ('domains', CASE WHEN e.category_group = 'web' THEN NULLIF(e.domain, '') END),
             ('sites', CASE WHEN NOT sfos_is_noise_site(e.site) THEN e.site END),
             ('web_users', CASE WHEN e.category_group = 'web' THEN e.uid END),
