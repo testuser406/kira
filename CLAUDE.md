@@ -21,7 +21,6 @@ Live per-minute dashboards, productivity/Site Clean/browse time, 13 report types
 ## Next (remaining from the roadmap)
 - Platform ops: Windows service installer (needs a Windows test), archive/export of expired data, HA, report caching.
 - Identity last (AD/LDAP/Entra, Wi-Fi identity; the owner has not chosen the method yet).
-- Open idea: categories for non-web traffic in scheduled reports (only the Destinations page shows them today).
 
 ## Known facts / gotchas
 - Windows UDP "Receive Errors" is a cumulative system-wide counter: only deltas matter.

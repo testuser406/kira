@@ -760,6 +760,18 @@ async fn build_one(
                     &["bytes", "down", "up"],
                 ));
             }
+            // Non-web traffic by category (firewall classification or non-DPI inference); absent
+            // for periods logged before this rollup existed.
+            let t = ctx.total("traffic_categories", None).await?;
+            if t.events > 0 {
+                sections.push(ranked(
+                    "Traffic by category (non-web)",
+                    "Category",
+                    &ctx.top_n("traffic_categories", false, "bytes", top).await?,
+                    &t,
+                    &["bytes", "down", "up", "events"],
+                ));
+            }
         }
         "vpn_connections" => {
             title = "VPN Connections";

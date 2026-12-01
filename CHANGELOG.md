@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.14.0]
+
+### Added
+- The Network Bandwidth report (screen, PDF, XLSX, CSV, scheduled and custom reports) now has a "Traffic by category (non-web)" section: firewall traffic ranked by category with download/upload, from the firewall's own classification or the non-DPI inference. It appears for periods logged since v1.12 and is left out when there is no data.
+
 ## [1.13.0]
 
 ### Added
