@@ -8,11 +8,12 @@
    .\scripts\windows\kira.ps1 doctor     diagnose why logs are not arriving (add -Fix to apply safe fixes)
    .\scripts\windows\kira.ps1 backup     dump the database to .runtime\backups (keeps the newest 14)
    .\scripts\windows\kira.ps1 restore -File <dump>   restore a backup (stops Kira's apps first)
+   .\scripts\windows\kira.ps1 update      [-Check] [-Force]   download and install the latest release (backs up first; -Check only looks)
    .\scripts\windows\kira.ps1 firewall   open 8080 and 5514 on Domain/Private profiles (run as Administrator)
    .\scripts\windows\kira.ps1 autostart  start Kira when this user logs on
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart')][string]$Command = 'status', [switch]$Fix, [string]$File = '')
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'update')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force)
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -75,6 +76,15 @@ function Get-DbPassword($cfg) {
 function Test-PgRunning($pgBin) {
     & (Join-Path $pgBin 'pg_ctl.exe') -D $PgData status *> $null
     return ($LASTEXITCODE -eq 0)
+}
+
+function Get-KiraVersion {
+    $log = Join-Path $Root 'CHANGELOG.md'
+    if (Test-Path $log) {
+        $m = Select-String -Path $log -Pattern '^## \[(\d+\.\d+\.\d+)\]' | Select-Object -First 1
+        if ($m) { return $m.Matches[0].Groups[1].Value }
+    }
+    return '0.0.0'
 }
 
 function Stop-KiraProcess($name) {
@@ -393,6 +403,89 @@ switch ($Command) {
         Write-Host 'Tip: restrict the syslog rules to the firewall address with -RemoteAddress in the Windows Firewall console.'
     }
 
+    'update' {
+        $cur = Get-KiraVersion
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $hdr = @{ 'User-Agent' = 'kira-updater'; 'Accept' = 'application/vnd.github+json' }
+        try { $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases/latest' -Headers $hdr -TimeoutSec 30 }
+        catch { throw "Could not reach GitHub to look for updates: $($_.Exception.Message)" }
+        $latest = ($rel.tag_name -replace '^v', '')
+        Write-Host "Installed: $cur   Latest: $latest"
+        if ([version]$latest -le [version]$cur) { Write-Host 'Kira is up to date.' -ForegroundColor Green; break }
+        Write-Host "Update available: $cur -> $latest" -ForegroundColor Yellow
+        if ($Check) { Write-Host 'Run: .\scripts\windows\kira.ps1 update   to install it.'; break }
+        if ((Test-Path (Join-Path $Root '.git')) -and -not $Force) {
+            throw 'This folder is a git checkout. Update it with git pull and kira.ps1 build, or pass -Force to replace it with the release package.'
+        }
+        $asset = $rel.assets | Where-Object { $_.name -like '*windows-x64.zip' } | Select-Object -First 1
+        if (-not $asset) { throw 'The latest release has no Windows package.' }
+
+        $work = Join-Path $Runtime 'update'
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force $work | Out-Null
+        $zip = Join-Path $work $asset.name
+        Write-Host "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB) ..." -ForegroundColor Cyan
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'kira-updater' } -UseBasicParsing -TimeoutSec 900
+        if ((Get-Item $zip).Length -ne $asset.size) { throw 'The download is incomplete (size mismatch). Nothing was changed; run update again.' }
+        Expand-Archive -Path $zip -DestinationPath $work -Force
+        $pkg = Get-ChildItem $work -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'target\release\sfos-api.exe') } | Select-Object -First 1
+        if (-not $pkg) { throw 'The package has an unexpected layout. Nothing was changed.' }
+
+        # Back up the database first; a failed backup stops the update.
+        $cfg = Read-KiraEnv
+        $pgUp = $false
+        try { $pgUp = Test-PgRunning (Find-PgBin $cfg) } catch { $pgUp = $false }
+        if ($pgUp) {
+            Write-Host '== backup before update' -ForegroundColor Cyan
+            & $PSCommandPath backup
+        } else {
+            Write-Host 'PostgreSQL is not running, skipping the backup.' -ForegroundColor Yellow
+        }
+
+        $wasRunning = [bool](Get-Process -Name 'sfos-api' -ErrorAction SilentlyContinue)
+        Write-Host '== stopping Kira' -ForegroundColor Cyan
+        & $PSCommandPath stop
+        Start-Sleep -Seconds 2
+
+        # Keep the old program files so a bad release can be undone by copying them back.
+        $prev = Join-Path $Runtime 'previous'
+        Remove-Item $prev -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force (Join-Path $prev 'target\release'), (Join-Path $prev 'web') | Out-Null
+        foreach ($f in 'sfos-api.exe', 'sfos-ingest.exe') {
+            $old = Join-Path $Root "target\release\$f"
+            if (Test-Path $old) { Copy-Item $old (Join-Path $prev 'target\release') -Force }
+        }
+        $dist = Join-Path $Root 'web\dist'
+        if (Test-Path $dist) { Copy-Item $dist (Join-Path $prev 'web\dist') -Recurse -Force }
+
+        Write-Host "== installing $latest" -ForegroundColor Cyan
+        New-Item -ItemType Directory -Force (Join-Path $Root 'target\release'), (Join-Path $Root 'web') | Out-Null
+        Copy-Item (Join-Path $pkg.FullName 'target\release\*.exe') (Join-Path $Root 'target\release') -Force
+        Remove-Item $dist -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $pkg.FullName 'web\dist') $dist -Recurse
+        foreach ($f in 'kira.env.example', 'README.md', 'CHANGELOG.md') {
+            $src = Join-Path $pkg.FullName $f
+            if (Test-Path $src) { Copy-Item $src $Root -Force }
+        }
+        if (Test-Path (Join-Path $pkg.FullName 'docs')) {
+            Remove-Item (Join-Path $Root 'docs') -Recurse -Force -ErrorAction SilentlyContinue
+            Copy-Item (Join-Path $pkg.FullName 'docs') (Join-Path $Root 'docs') -Recurse
+        }
+        # kira.env and .runtime (database, logs, backups) are never touched. The script goes last
+        # because it is the file currently running.
+        Copy-Item (Join-Path $pkg.FullName 'scripts\windows\kira.ps1') (Join-Path $Root 'scripts\windows\kira.ps1') -Force
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+
+        Write-Host "Kira $latest installed. Database migrations run automatically when it starts." -ForegroundColor Green
+        Write-Host 'New settings are listed in kira.env.example and CHANGELOG.md; your kira.env was left as it is.'
+        Write-Host 'Previous version kept in .runtime\previous; backup in .runtime\backups.'
+        if ($wasRunning) {
+            Write-Host '== starting Kira' -ForegroundColor Cyan
+            & (Join-Path $Root 'scripts\windows\kira.ps1') start
+        } else {
+            Write-Host 'Kira was not running; start it with: .\scripts\windows\kira.ps1 start'
+        }
+    }
     'autostart' {
         $script = Join-Path $PSScriptRoot 'kira.ps1'
         $action = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" start"

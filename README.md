@@ -286,6 +286,7 @@ and an end-to-end job that builds the release binaries, starts them against a Po
 
 ## Operations
 
+- **Update:** `.\scripts\windows\kira.ps1 update` downloads the latest release, backs up the database, replaces the program files (your `kira.env` and data stay) and restarts Kira if it was running; `update -Check` only reports whether a newer version exists.
 - **Backup:** `.\scripts\windows\kira.ps1 backup` writes `.runtime\backups\kira-<time>.dump`; copy it off the disk. Restore with `kira.ps1 restore -File <dump>`, then `start`.
 - **Database outage:** the collector spills batches to `.runtime\spill` and replays them when PostgreSQL returns (System tab shows *Spilled to disk* / *Replayed*).
 - **Monitoring:** set `METRICS_TOKEN` in `kira.env`, then scrape `http://<kira>:8080/metrics` with a Bearer token (Prometheus/Zabbix HTTP agent).

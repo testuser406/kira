@@ -136,6 +136,7 @@ jobs:
           try {
             .\scripts\windows\kira.ps1 doctor
             .\scripts\windows\kira.ps1 backup
+            try { .\scripts\windows\kira.ps1 update -Check } catch { Write-Warning "update check skipped: $_" }
             if (-not (Get-ChildItem .runtime\backups -Filter 'kira-*.dump')) { throw 'backup file missing' }
           } catch { throw "doctor failed: $_" }
           try {

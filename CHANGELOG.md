@@ -6,6 +6,11 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.13.0]
+
+### Added
+- `kira.ps1 update`: downloads the latest release package from GitHub, checks the download, backs up the database, stops Kira, replaces the program files and the dashboard (keeping `kira.env`, the database, logs and backups; the old files go to `.runtime\previous`) and starts Kira again if it was running. `update -Check` only reports whether a newer version exists. A git checkout is refused unless `-Force` is given.
+
 ## [1.12.0]
 
 ### Added
