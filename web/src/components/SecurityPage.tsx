@@ -26,7 +26,7 @@ const WINDOWS: [number, string][] = [[1, "1h"], [24, "24h"], [168, "7d"]];
 const SEV_TONE = { low: "slate", medium: "amber", high: "rose", critical: "rose" } as const;
 const KIND_LABEL: Record<string, string> = {
   traffic_spike: "Traffic spike", new_country: "New country", new_host: "New host", unusual_hours: "Unusual hours",
-  brute_force: "Brute force", port_scan: "Port scan", intel_ip: "Threat-intel IP", intel_domain: "Threat-intel domain",
+  brute_force: "Brute force", new_device: "New device", watchlist: "Watchlist hit", port_scan: "Port scan", intel_ip: "Threat-intel IP", intel_domain: "Threat-intel domain",
 };
 const PALETTE = ["#f43f5e", "#f59e0b", "#38bdf8", "#a78bfa", "#34d399", "#94a3b8"];
 

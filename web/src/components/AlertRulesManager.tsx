@@ -14,6 +14,7 @@ const CONDITION_TYPES = [
   { value: "bruteforce", label: "Brute-force attempt (min findings/hour)" },
   { value: "portscan", label: "Port scan (min findings/hour)" },
   { value: "intel_match", label: "Threat-intel match (min findings/hour)" },
+  { value: "watchlist", label: "Watchlist hit (min findings/hour)" },
 ] as const;
 
 const HINTS: Record<string, string> = {

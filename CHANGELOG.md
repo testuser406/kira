@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.9.0]
+
+### Added
+- Watchlist & Devices page. Watchlist: add users, domains (subdomains included) or search keywords with a severity and note; a finding is raised when one shows up in the last 15 minutes, and a new "Watchlist hit" alert rule type delivers it by e-mail/webhook. Masked viewers see aliased user names.
+- Devices: hardware (MAC) addresses learned from firewall logs (`src_mac` is now kept), with last IP, last user, first/last seen and an editable label. After the first day of tracking, a device that has not been seen before is flagged "new" and raises a "New device" finding (covered by the existing Behaviour anomaly alert rule). Migration 0034.
+
 ## [1.8.0]
 
 ### Added

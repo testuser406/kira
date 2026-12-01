@@ -15,7 +15,13 @@ use uuid::Uuid;
 
 use crate::api::{resolve_tenant, ApiError, AppState};
 
-pub const ANOMALY_KINDS: [&str; 4] = ["traffic_spike", "new_country", "new_host", "unusual_hours"];
+pub const ANOMALY_KINDS: [&str; 5] = [
+    "traffic_spike",
+    "new_country",
+    "new_host",
+    "unusual_hours",
+    "new_device",
+];
 pub const INTEL_KINDS: [&str; 2] = ["intel_ip", "intel_domain"];
 
 const MIN_BASELINE_DAYS: i64 = 7;
@@ -26,15 +32,15 @@ const PORT_SCAN_HOSTS: i64 = 50;
 const MAX_INTEL_PER_TENANT: i64 = 200_000;
 const MAX_INTEL_PER_REQUEST: usize = 50_000;
 
-struct Finding {
-    kind: &'static str,
-    severity: &'static str,
-    subject: String,
-    detail: String,
-    count: i64,
+pub(crate) struct Finding {
+    pub kind: &'static str,
+    pub severity: &'static str,
+    pub subject: String,
+    pub detail: String,
+    pub count: i64,
 }
 
-async fn upsert(
+pub(crate) async fn upsert(
     client: &deadpool_postgres::Client,
     tenant: Uuid,
     now: DateTime<Utc>,
@@ -93,6 +99,14 @@ pub async fn run_detectors(state: &AppState, tenant: Uuid, now: DateTime<Utc>) {
         ("brute_force", brute_force(&client, tenant, now).await),
         ("port_scan", port_scans(&client, tenant, now).await),
         ("intel", intel_matches(&client, tenant, now).await),
+        (
+            "devices",
+            crate::watch::detect_devices(&client, tenant, now).await,
+        ),
+        (
+            "watchlist",
+            crate::watch::detect_watchlist(&client, tenant, now).await,
+        ),
     ];
     for (name, r) in results {
         if let Err(e) = r {
@@ -462,7 +476,10 @@ pub struct SecurityQuery {
 }
 
 fn user_based(kind: &str) -> bool {
-    matches!(kind, "traffic_spike" | "new_host" | "unusual_hours")
+    matches!(
+        kind,
+        "traffic_spike" | "new_host" | "unusual_hours" | "new_device" | "watchlist"
+    )
 }
 
 /// GET /api/v1/security/summary?hours=24 - IPS/ATP/malware dashboard, attack timeline, geo.

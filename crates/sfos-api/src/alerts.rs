@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{send_email, ApiError, AppState};
 
-pub const CONDITIONS: [&str; 10] = [
+pub const CONDITIONS: [&str; 11] = [
     "threat",
     "blocked_category",
     "large_transfer",
@@ -21,6 +21,7 @@ pub const CONDITIONS: [&str; 10] = [
     "bruteforce",
     "portscan",
     "intel_match",
+    "watchlist",
 ];
 
 /// Returns a message when the rule's condition holds right now.
@@ -108,11 +109,12 @@ pub async fn check(
                 )
             })
         }
-        "anomaly" | "bruteforce" | "portscan" | "intel_match" => {
+        "anomaly" | "bruteforce" | "portscan" | "intel_match" | "watchlist" => {
             let kinds: &[&str] = match rule.condition_type.as_str() {
                 "anomaly" => &crate::security::ANOMALY_KINDS,
                 "bruteforce" => &["brute_force"],
                 "portscan" => &["port_scan"],
+                "watchlist" => &["watchlist"],
                 _ => &crate::security::INTEL_KINDS,
             };
             crate::security::alert_message(client, tenant, kinds, num(&rule.threshold, 1), now)

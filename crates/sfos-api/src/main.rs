@@ -14,6 +14,7 @@ mod summary;
 mod system;
 mod tokens;
 mod traffic;
+mod watch;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -268,6 +269,14 @@ async fn main() -> Result<()> {
         .route(
             "/api/v1/users/{id}/tenants",
             put(firewalls::set_user_tenants),
+        )
+        .route("/api/v1/devices", get(watch::devices))
+        .route("/api/v1/devices/{mac}/label", put(watch::set_device_label))
+        .route(
+            "/api/v1/watchlist",
+            get(watch::list_watch)
+                .post(watch::add_watch)
+                .delete(watch::delete_watch),
         )
         .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/api/v1/tokens/{id}", delete(tokens::delete))

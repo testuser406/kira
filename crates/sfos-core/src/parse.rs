@@ -81,7 +81,12 @@ pub fn parse_with_options(
         attrs.remove(*known);
     }
     if !keep_extended_attributes {
-        attrs.retain(|key, _| matches!(key.as_str(), "device_model" | "firmware_version"));
+        attrs.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "device_model" | "firmware_version" | "src_mac"
+            )
+        });
     }
 
     Ok(Event {

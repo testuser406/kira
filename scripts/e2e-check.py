@@ -328,6 +328,20 @@ def main():
     st, ac = admin.call("GET", "/api/v1/access")
     check("access list answers", st == 200 and any(u["role"] == "admin" for u in ac.get("users", [])), f"{st}")
 
+    # ---- devices and watchlist (v1.9)
+    st, dv = admin.call("GET", "/api/v1/devices")
+    check("devices list answers", st == 200 and isinstance(dv.get("items"), list), f"{st}")
+    check("bad watch kind refused", admin.call("POST", "/api/v1/watchlist", {"kind": "x", "value": "abc"})[0] == 400)
+    check("short keyword refused", admin.call("POST", "/api/v1/watchlist", {"kind": "keyword", "value": "ab"})[0] == 400)
+    st, _ = admin.call("POST", "/api/v1/watchlist", {"kind": "domain", "value": "https://E2E-Watch.test/path", "severity": "high"})
+    check("watch item added", st == 200, f"{st}")
+    check("duplicate watch item refused", admin.call("POST", "/api/v1/watchlist", {"kind": "domain", "value": "e2e-watch.test"})[0] == 400)
+    st, wl = admin.call("GET", "/api/v1/watchlist")
+    mine = [i for i in wl.get("items", []) if i["value"] == "e2e-watch.test"]
+    check("watch item normalised", st == 200 and len(mine) == 1, f"{st} {wl}")
+    for i in mine:
+        admin.call("DELETE", f"/api/v1/watchlist?id={i['id']}")
+
     # ---- share links
     st, sh = admin.call("POST", "/api/v1/reports/share", {"type": "executive", "from": "24h", "format": "pdf", "days": 1})
     check("share link created", st == 200 and sh.get("url", "").startswith("/share/"), f"{st} {sh}")
