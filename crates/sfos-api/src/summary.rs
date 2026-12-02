@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::api::ApiError;
 
-pub const TYPES: [&str; 14] = [
+pub const TYPES: [&str; 15] = [
+    "department",
     "safeguarding",
     "internet_searches",
     "youtube_videos",
@@ -402,6 +403,17 @@ async fn build_one(
     top: i64,
 ) -> Result<Summary, ApiError> {
     let user = user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    if report_type == "department" {
+        return crate::directory::build_department_summary(
+            client,
+            tenant,
+            tenant_name,
+            from,
+            to,
+            &crate::directory::Filter::default(),
+        )
+        .await;
+    }
     if report_type == "safeguarding" {
         return crate::safeguard::build_summary(
             client,
@@ -1908,6 +1920,9 @@ pub struct SummaryQuery {
     pub user: Option<String>,
     pub top: Option<i64>,
     pub format: Option<String>,
+    pub department: Option<String>,
+    pub group: Option<String>,
+    pub office: Option<String>,
 }
 
 /// `GET /api/v1/reports/summary?type=&from=&to=&user=&top=&format=json|csv|pdf`
@@ -1941,17 +1956,34 @@ pub async fn summary_report(
         }
     }
     let client = state.store.pool().get().await?;
-    let summary = build(
-        &client,
-        tenant.id,
-        &tenant.name,
-        report_type,
-        range.from,
-        range.to,
-        q.user.clone(),
-        q.top.unwrap_or(15),
-    )
-    .await?;
+    let filter = crate::directory::Filter {
+        department: q.department.clone(),
+        group: q.group.clone(),
+        office: q.office.clone(),
+    };
+    let summary = if report_type == "department" && filter.is_set() {
+        crate::directory::build_department_summary(
+            &client,
+            tenant.id,
+            &tenant.name,
+            range.from,
+            range.to,
+            &filter,
+        )
+        .await?
+    } else {
+        build(
+            &client,
+            tenant.id,
+            &tenant.name,
+            report_type,
+            range.from,
+            range.to,
+            q.user.clone(),
+            q.top.unwrap_or(15),
+        )
+        .await?
+    };
     let mut summary = summary;
     let masked = crate::settings::masks_for(&state, &cu).await;
     if masked {

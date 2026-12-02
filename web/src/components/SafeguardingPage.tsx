@@ -24,6 +24,8 @@ const tone = (s: string) => (s === "high" ? "rose" : s === "medium" ? "amber" : 
 export function SafeguardingPage({ tenant }: { tenant: string }) {
   const [days, setDays] = useState(7);
   const [group, setGroup] = useState("");
+  const [department, setDepartment] = useState("");
+  const [departments, setDepartments] = useState<string[]>([]);
   const [rep, setRep] = useState<Report | null>(null);
   const [cfg, setCfg] = useState<{ groups: GroupCfg[]; terms: Term[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,13 +34,16 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
   const tq = tenant ? `&tenant=${encodeURIComponent(tenant)}` : "";
 
   const loadReport = useCallback(async () => {
-    try { setRep(await json<Report>(`/api/v1/safeguarding?days=${days}&group=${group}${tq}`)); } catch (err) { setError((err as Error).message); }
-  }, [days, group, tq]);
+    try { setRep(await json<Report>(`/api/v1/safeguarding?days=${days}&group=${group}&department=${encodeURIComponent(department)}${tq}`)); } catch (err) { setError((err as Error).message); }
+  }, [days, group, department, tq]);
   const loadCfg = useCallback(async () => {
     try { setCfg(await json(`/api/v1/safeguarding/groups?${tq.slice(1)}`)); } catch (err) { setError((err as Error).message); }
   }, [tq]);
   useEffect(() => { void loadReport(); }, [loadReport]);
   useEffect(() => { void loadCfg(); }, [loadCfg]);
+  useEffect(() => {
+    json<{ departments: { name: string }[] }>("/api/v1/directory?limit=1").then((d) => setDepartments(d.departments.map((x) => x.name))).catch(() => setDepartments([]));
+  }, []);
 
   const openProfile = async (user: string) => {
     setError(null);
@@ -65,6 +70,12 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
               <option value="">All groups</option>
               {(cfg?.groups ?? []).map((g) => <option key={g.key} value={g.key}>{g.name}</option>)}
             </select>
+            {departments.length ? (
+              <select className={field} aria-label="Department" value={department} onChange={(e) => setDepartment(e.target.value)}>
+                <option value="">All departments</option>
+                {departments.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            ) : null}
             <span>{rep ? `${rep.total} matching searches` : "Loading..."}</span>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">

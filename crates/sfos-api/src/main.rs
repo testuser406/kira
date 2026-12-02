@@ -1,6 +1,7 @@
 mod alerts;
 mod api;
 mod auth;
+mod directory;
 /// Database tests share one Postgres; creating partitions concurrently races, so they take turns.
 #[cfg(test)]
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -155,6 +156,8 @@ async fn main() -> Result<()> {
         auth::bootstrap_admin(&state.store).await?;
     }
 
+    directory::spawn_sync(state.clone());
+
     // Background scheduler: every minute, check due report schedules and evaluate alert rules.
     let scheduler_state = state.clone();
     tokio::spawn(async move {
@@ -284,6 +287,12 @@ async fn main() -> Result<()> {
                 .post(watch::add_watch)
                 .delete(watch::delete_watch),
         )
+        .route(
+            "/api/v1/directory",
+            get(directory::list).delete(directory::clear),
+        )
+        .route("/api/v1/directory/import", post(directory::import_csv))
+        .route("/api/v1/directory/sync", post(directory::sync_now))
         .route("/api/v1/safeguarding", get(safeguard::report))
         .route("/api/v1/safeguarding/user", get(safeguard::user_profile))
         .route("/api/v1/safeguarding/groups", get(safeguard::list_groups))
@@ -293,7 +302,7 @@ async fn main() -> Result<()> {
         )
         .route(
             "/api/v1/safeguarding/terms",
-            axum::routing::post(safeguard::add_term).delete(safeguard::delete_term),
+            post(safeguard::add_term).delete(safeguard::delete_term),
         )
         .route("/api/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/api/v1/tokens/{id}", delete(tokens::delete))

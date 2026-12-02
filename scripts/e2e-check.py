@@ -31,10 +31,10 @@ class Client:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
-    def call(self, method, path, body=None):
-        data = json.dumps(body).encode() if body is not None else None
+    def call(self, method, path, body=None, raw=None, ctype="application/json"):
+        data = raw.encode() if raw is not None else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+                                     headers={"Content-Type": ctype, "Accept": "application/json"})
         try:
             with self.op.open(req, timeout=20) as r:
                 raw = r.read()
@@ -189,7 +189,7 @@ def main():
     # ---- summary reports (rollup based, concise)
     for rt in ("executive", "online_productivity", "user", "websites_allowed_blocked", "activity_timeline",
                "firewall_policy", "security_threat", "network_bandwidth", "vpn_connections", "subnet",
-               "internet_searches", "youtube_videos", "safeguarding"):
+               "internet_searches", "youtube_videos", "safeguarding", "department"):
         st, body = admin.call("GET", f"/api/v1/reports/summary?type={rt}&from=24h")
         check(f"summary {rt} builds", st == 200 and body.get("kpis") is not None and len(body.get("sections", [])) >= 1, f"{st} {str(body)[:120]}")
     st, ex = admin.call("GET", "/api/v1/reports/summary?type=executive&from=1h")
@@ -357,6 +357,18 @@ def main():
     check("safeguarding user profile needs a user", admin.call("GET", "/api/v1/safeguarding/user")[0] == 400)
     st, up = admin.call("GET", "/api/v1/safeguarding/user?user=nobody&days=30")
     check("safeguarding user profile answers", st == 200 and up.get("score") == 0 and up.get("total") == 0, f"{st}")
+
+    # ---- directory (v1.17)
+    check("directory import needs username", admin.call("POST", "/api/v1/directory/import", raw="name,dept\nx,y\n", ctype="text/csv")[0] == 400)
+    st, imp = admin.call("POST", "/api/v1/directory/import?replace=true", raw="username,department,office,groups\nE2E\\Dora,E2E Dept,Leeds,g1;g2\ne2e-eve@example.com,E2E Dept,,\n", ctype="text/csv")
+    check("directory csv imported", st == 200 and imp.get("imported") == 2, f"{st} {imp}")
+    st, dr = admin.call("GET", "/api/v1/directory?department=E2E%20Dept")
+    check("directory lists imported users", st == 200 and [u["username"] for u in dr.get("users", [])] == ["dora", "e2e-eve"], f"{st}")
+    st, sgd = admin.call("GET", "/api/v1/safeguarding?days=7&department=E2E%20Dept")
+    check("safeguarding department filter answers", st == 200 and sgd.get("total") == 0, f"{st}")
+    st, dep = admin.call("GET", "/api/v1/reports/summary?type=department&department=E2E%20Dept&from=24h")
+    check("department report filter builds", st == 200 and dep.get("kpis") is not None, f"{st}")
+    check("directory csv cleared", admin.call("DELETE", "/api/v1/directory?source=csv")[0] == 200)
 
     # ---- traffic categories (v1.12)
     st, tc = admin.call("GET", "/api/v1/traffic/categories?hours=24")

@@ -271,6 +271,7 @@ async fn find_hits(
     tenant: Uuid,
     since: DateTime<Utc>,
     only: Option<&str>,
+    members: Option<&std::collections::HashSet<String>>,
 ) -> Result<Vec<Hit>, ApiError> {
     let rules = load_rules(client, tenant).await?;
     let rows = client
@@ -283,6 +284,11 @@ async fn find_hits(
     let mut out = Vec::new();
     for r in rows {
         let term: String = r.get(3);
+        if let Some(m) = members {
+            if !m.contains(&crate::directory::normalise_user(&r.get::<_, String>(1))) {
+                continue;
+            }
+        }
         for g in &GROUPS {
             if only.is_some_and(|o| o != g.key) {
                 continue;
@@ -309,7 +315,7 @@ pub async fn detect_safeguard(
     tenant: Uuid,
     now: DateTime<Utc>,
 ) -> Result<(), ApiError> {
-    let hits = find_hits(client, tenant, now - Duration::minutes(15), None).await?;
+    let hits = find_hits(client, tenant, now - Duration::minutes(15), None, None).await?;
     for g in &GROUPS {
         let mine: Vec<&Hit> = hits.iter().filter(|h| h.group.key == g.key).collect();
         if mine.is_empty() {
@@ -341,6 +347,19 @@ pub struct Q {
     pub days: Option<i64>,
     pub group: Option<String>,
     pub id: Option<Uuid>,
+    pub department: Option<String>,
+    pub dir_group: Option<String>,
+    pub office: Option<String>,
+}
+
+impl Q {
+    fn filter(&self) -> crate::directory::Filter {
+        crate::directory::Filter {
+            department: self.department.clone(),
+            group: self.dir_group.clone(),
+            office: self.office.clone(),
+        }
+    }
 }
 
 /// GET /api/v1/safeguarding?days=7&group=
@@ -354,11 +373,13 @@ pub async fn report(
     let days = q.days.unwrap_or(7).clamp(1, 90);
     let client = state.store.pool().get().await?;
     let now = Utc::now();
+    let members = crate::directory::members(&client, &q.filter()).await?;
     let hits = find_hits(
         &client,
         tenant.id,
         now - Duration::days(days),
         q.group.as_deref(),
+        members.as_ref(),
     )
     .await?;
     let name = |u: &str| {
@@ -441,11 +462,17 @@ pub async fn user_profile(
     }
     let days = q.days.unwrap_or(30).clamp(1, 90);
     let client = state.store.pool().get().await?;
-    let hits: Vec<Hit> = find_hits(&client, tenant.id, Utc::now() - Duration::days(days), None)
-        .await?
-        .into_iter()
-        .filter(|h| h.user.eq_ignore_ascii_case(user))
-        .collect();
+    let hits: Vec<Hit> = find_hits(
+        &client,
+        tenant.id,
+        Utc::now() - Duration::days(days),
+        None,
+        None,
+    )
+    .await?
+    .into_iter()
+    .filter(|h| h.user.eq_ignore_ascii_case(user))
+    .collect();
     let score = scores_by_user(&hits).values().next().copied().unwrap_or(0);
     let mut daily: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
     let mut by_group: HashMap<&str, i64> = HashMap::new();
@@ -479,7 +506,7 @@ pub async fn build_summary(
     top: i64,
 ) -> Result<crate::summary::Summary, ApiError> {
     use crate::summary::{col, kpi, section, ts_label, Chart, Dataset, Summary};
-    let mut hits = find_hits(client, tenant, from, None).await?;
+    let mut hits = find_hits(client, tenant, from, None, None).await?;
     hits.retain(|h| {
         h.ts < to
             && user

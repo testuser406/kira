@@ -15,6 +15,7 @@ const ReportsPage = lazy(() => import("./components/ReportsPage").then((m) => ({
 const DestinationsPage = lazy(() => import("./components/DestinationsPage").then((m) => ({ default: m.DestinationsPage })));
 const FirewallsPage = lazy(() => import("./components/FirewallsPage").then((m) => ({ default: m.FirewallsPage })));
 const SafeguardingPage = lazy(() => import("./components/SafeguardingPage").then((m) => ({ default: m.SafeguardingPage })));
+const DirectoryPage = lazy(() => import("./components/DirectoryPage").then((m) => ({ default: m.DirectoryPage })));
 const WatchPage = lazy(() => import("./components/WatchPage").then((m) => ({ default: m.WatchPage })));
 const SecurityPage = lazy(() => import("./components/SecurityPage").then((m) => ({ default: m.SecurityPage })));
 const ProductivityPage = lazy(() => import("./components/ProductivityPage").then((m) => ({ default: m.ProductivityPage })));
@@ -217,6 +218,7 @@ export default function App() {
       case "reports": return <Suspense fallback={null}><ReportsPage tenant={tenant} /></Suspense>;
       case "firewalls": return <Suspense fallback={null}><FirewallsPage /></Suspense>;
       case "safeguarding": return <Suspense fallback={null}><SafeguardingPage tenant={tenant} /></Suspense>;
+      case "directory": return <Suspense fallback={null}><DirectoryPage /></Suspense>;
       case "watch": return <Suspense fallback={null}><WatchPage tenant={tenant} /></Suspense>;
       case "destinations": return <Suspense fallback={null}><DestinationsPage tenant={tenant} /></Suspense>;
       case "security_center": return <Suspense fallback={null}><SecurityPage tenant={tenant} /></Suspense>;

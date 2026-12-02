@@ -4,7 +4,7 @@ import { useSession } from "./AuthGate";
 export type PageId =
   | "overview" | "bandwidth" | "productivity" | "security" | "vpn"
   | "reports" | "productivity_report" | "schedules" | "custom"
-  | "security_center" | "safeguarding" | "destinations" | "watch" | "firewalls" | "search" | "events" | "alerts" | "system" | "retention";
+  | "security_center" | "safeguarding" | "destinations" | "watch" | "firewalls" | "directory" | "search" | "events" | "alerts" | "system" | "retention";
 
 type NavItem = { id: PageId; label: string; icon: string; title: string; desc: string; range?: boolean };
 export const NAV: { group: string; items: NavItem[] }[] = [
@@ -36,6 +36,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   ]},
   { group: "Administration", items: [
     { id: "firewalls", label: "Firewalls & Users", icon: "M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Zm-3 9h6m-3-3v6", title: "Firewalls & Users", desc: "Add firewalls, assign the addresses their logs come from, and limit users to some firewalls." },
+    { id: "directory", label: "Directory", icon: "M17 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m14-10a3 3 0 1 0 0-6m4 16v-2a4 4 0 0 0-3-3.9M10 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", title: "Directory", desc: "Department, office and group per user from CSV or LDAP / Active Directory." },
     { id: "system", label: "System", icon: "M4 6h16M4 12h16M4 18h16", title: "System", desc: "Health, diagnostics, privacy, users and audit log." },
     { id: "retention", label: "Data Retention", icon: "M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7", title: "Data Retention", desc: "How long raw events and aggregates are kept." },
   ]},

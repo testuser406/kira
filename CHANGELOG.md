@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.17.0]
+
+### Added
+- Directory: department, office and groups per user from a CSV import (Directory page / `POST /api/v1/directory/import`)
+  or an LDAP / Active Directory sync (`LDAP_URL`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD`, `LDAP_BASE_DN`,
+  `LDAP_USER_FILTER`, `LDAP_USER_ATTR`, `LDAP_SYNC_MINUTES`; ldaps via rustls). `DOMAIN\user` and `user@domain` match `user`.
+- Department Report (usage by department, office and group, with a "not in directory" bucket) as a summary report with
+  optional department/group/office filters; Safeguarding page and report accept a department filter.
+- The directory is hidden from viewers while user-name masking is on.
+
 ## [1.16.0]
 
 ### Added
