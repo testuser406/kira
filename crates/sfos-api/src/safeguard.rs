@@ -504,9 +504,11 @@ pub async fn build_summary(
     to: DateTime<Utc>,
     user: Option<String>,
     top: i64,
+    filter: &crate::directory::Filter,
 ) -> Result<crate::summary::Summary, ApiError> {
     use crate::summary::{col, kpi, section, ts_label, Chart, Dataset, Summary};
-    let mut hits = find_hits(client, tenant, from, None, None).await?;
+    let members = crate::directory::members(client, filter).await?;
+    let mut hits = find_hits(client, tenant, from, None, members.as_ref()).await?;
     hits.retain(|h| {
         h.ts < to
             && user
@@ -910,6 +912,7 @@ mod tests {
             now + Duration::hours(1),
             None,
             10,
+            &crate::directory::Filter::default(),
         )
         .await
         .expect("summary");

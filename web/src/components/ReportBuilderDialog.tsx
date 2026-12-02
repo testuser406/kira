@@ -202,6 +202,13 @@ export function ReportBuilderDialog({
                 <Input value={String(filters.user ?? "")} placeholder="user name"
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => set("user", e.target.value.trim())} />
               </div>
+              {["department", "safeguarding"].includes(String(filters.report_subtype ?? "")) ? (
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-500" htmlFor="rb-dept">Only this department (optional)</label>
+                  <Input value={String(filters.department ?? "")} placeholder="department name (from the Directory)"
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => set("department", e.target.value.trim())} />
+                </div>
+              ) : null}
             </div>
           </Section>
 

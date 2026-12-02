@@ -176,11 +176,14 @@ pub async fn devices(
         .to_ascii_lowercase();
     let rows = client
         .query(
-            "SELECT mac, first_seen, last_seen, last_ip, last_user, label FROM devices
-             WHERE tenant_id = $1
-               AND ($2 = '' OR mac LIKE '%' || $3 || '%' OR lower(label) LIKE '%' || $3 || '%'
-                    OR last_ip LIKE '%' || $3 || '%' OR lower(coalesce(last_user, '')) LIKE '%' || $3 || '%')
-             ORDER BY last_seen DESC LIMIT $4",
+            "SELECT d.mac, d.first_seen, d.last_seen, d.last_ip, d.last_user, d.label, d.owner,
+                    COALESCE(du.department, '')
+             FROM devices d LEFT JOIN directory_users du ON du.username = lower(d.owner)
+             WHERE d.tenant_id = $1
+               AND ($2 = '' OR d.mac LIKE '%' || $3 || '%' OR lower(d.label) LIKE '%' || $3 || '%'
+                    OR d.last_ip LIKE '%' || $3 || '%' OR lower(coalesce(d.last_user, '')) LIKE '%' || $3 || '%'
+                    OR lower(d.owner) LIKE '%' || $3 || '%')
+             ORDER BY d.last_seen DESC LIMIT $4",
             &[&tenant.id, &search, &like_escape(&search), &q.limit.unwrap_or(500).clamp(1, 2000)],
         )
         .await?;
@@ -205,6 +208,8 @@ pub async fn devices(
                 "last_ip": r.get::<_, Option<String>>(3),
                 "last_user": if masked { user.as_deref().map(crate::settings::alias) } else { user },
                 "label": r.get::<_, String>(5),
+                "owner": if masked { Value::Null } else { json!(r.get::<_, String>(6)) },
+                "owner_department": if masked { Value::Null } else { json!(r.get::<_, String>(7)) },
                 "is_new": established && now - first < Duration::hours(24),
             })
         })
@@ -248,6 +253,46 @@ pub async fn set_device_label(
             Some(&cu.0.username),
             "device_label",
             &format!("{mac} = {label}"),
+            None,
+        )
+        .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OwnerBody {
+    pub owner: String,
+    pub tenant: Option<String>,
+}
+
+/// PUT /api/v1/devices/{mac}/owner (admin): who a device belongs to (Wi-Fi and BYOD devices without a login).
+pub async fn set_device_owner(
+    State(state): State<AppState>,
+    Extension(cu): Extension<CurrentUser>,
+    Path(mac): Path<String>,
+    Json(body): Json<OwnerBody>,
+) -> Result<Json<Value>, ApiError> {
+    let tenant = resolve_tenant(&state, body.tenant.as_deref()).await?;
+    let owner = crate::directory::normalise_user(&body.owner);
+    if owner.len() > 100 {
+        return Err(ApiError::bad_request("owner is too long (max 100)"));
+    }
+    let client = state.store.pool().get().await?;
+    let n = client
+        .execute(
+            "UPDATE devices SET owner = $3 WHERE tenant_id = $1 AND mac = $2",
+            &[&tenant.id, &mac.to_ascii_lowercase(), &owner],
+        )
+        .await?;
+    if n == 0 {
+        return Err(ApiError::not_found("unknown device"));
+    }
+    state
+        .store
+        .audit(
+            Some(&cu.0.username),
+            "device_owner",
+            &format!("{mac} = {owner}"),
             None,
         )
         .await;

@@ -4,7 +4,13 @@ import { Badge, Button, Card, CardHeader, Empty } from "./ui";
 interface DirUser { username: string; display_name: string; email: string; department: string; office: string; groups: string[]; source: string }
 interface Count { name: string; users: number }
 interface Sync { last_run: string | null; ok: boolean; message: string; users: number }
-interface Dir { total: number; users: DirUser[]; departments: Count[]; offices: Count[]; groups: Count[]; ldap_configured: boolean; sync: Sync | null }
+interface Provider { source: string; configured: boolean; sync: Sync | null }
+const PROVIDERS: Record<string, [string, string]> = {
+  ldap: ["LDAP / Active Directory", "Set LDAP_URL, LDAP_BIND_DN, LDAP_BIND_PASSWORD and LDAP_BASE_DN"],
+  entra: ["Microsoft Entra ID", "Set ENTRA_TENANT_ID, ENTRA_CLIENT_ID and ENTRA_CLIENT_SECRET (app with User.Read.All and GroupMember.Read.All)"],
+  google: ["Google Workspace", "Set GOOGLE_SA_KEY_FILE and GOOGLE_ADMIN_EMAIL (service account with domain-wide delegation)"],
+};
+interface Dir { total: number; users: DirUser[]; departments: Count[]; offices: Count[]; groups: Count[]; providers: Provider[] }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "same-origin", ...init });
@@ -46,13 +52,16 @@ export function DirectoryPage() {
         <CardHeader title="Directory" hint="Department, office and group per user. Used by the Department report and the Safeguarding filters. User names are matched without DOMAIN\ or @suffix." />
         <div className="space-y-2 px-4 pb-4 text-xs text-slate-300">
           <p>{dir ? `${dir.total} users, ${dir.departments.length} departments, ${dir.offices.length} offices, ${dir.groups.length} groups.` : "Loading..."}</p>
-          <p>
-            LDAP / Active Directory: {dir?.ldap_configured ? <Badge tone="emerald">configured</Badge> : <Badge tone="slate">not configured</Badge>}
-            {dir?.sync?.last_run ? <span className="ml-2">last sync {new Date(dir.sync.last_run).toLocaleString()} - {dir.sync.ok ? `${dir.sync.users} users` : <span className="text-rose-300">{dir.sync.message}</span>}</span> : null}
-          </p>
-          {dir?.ldap_configured
-            ? <Button size="sm" onClick={() => void act(async () => `Synced ${(await call<{ synced: number }>("/api/v1/directory/sync", { method: "POST" })).synced} users`)}>Sync LDAP now</Button>
-            : <p className="text-slate-500">Set LDAP_URL, LDAP_BIND_DN, LDAP_BIND_PASSWORD and LDAP_BASE_DN in kira.env (optional LDAP_SYNC_MINUTES) and restart Kira.</p>}
+          {(dir?.providers ?? []).map((p) => (
+            <div key={p.source} className="flex flex-wrap items-center gap-2 border-t border-white/5 pt-2">
+              <span className="w-44 font-medium text-slate-200">{PROVIDERS[p.source]?.[0] ?? p.source}</span>
+              {p.configured ? <Badge tone="emerald">configured</Badge> : <Badge tone="slate">not configured</Badge>}
+              {p.sync?.last_run ? <span>last sync {new Date(p.sync.last_run).toLocaleString()} - {p.sync.ok ? `${p.sync.users} users` : <span className="text-rose-300">{p.sync.message}</span>}</span> : null}
+              {p.configured
+                ? <Button size="sm" onClick={() => void act(async () => `Synced ${(await call<{ synced: number }>(`/api/v1/directory/sync?source=${p.source}`, { method: "POST" })).synced} users`)}>Sync now</Button>
+                : <span className="text-slate-500">{PROVIDERS[p.source]?.[1]} in kira.env (optional {p.source.toUpperCase()}_SYNC_MINUTES) and restart Kira.</span>}
+            </div>
+          ))}
         </div>
       </Card>
 

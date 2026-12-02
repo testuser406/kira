@@ -7,6 +7,7 @@ mod directory;
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 mod firewalls;
+mod identity;
 mod investigate;
 mod live;
 mod productivity;
@@ -281,6 +282,7 @@ async fn main() -> Result<()> {
         )
         .route("/api/v1/devices", get(watch::devices))
         .route("/api/v1/devices/{mac}/label", put(watch::set_device_label))
+        .route("/api/v1/devices/{mac}/owner", put(watch::set_device_owner))
         .route(
             "/api/v1/watchlist",
             get(watch::list_watch)

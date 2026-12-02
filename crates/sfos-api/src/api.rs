@@ -2533,7 +2533,21 @@ pub async fn generate_report_on_demand(
             .and_then(|v| v.as_str())
             .map(String::from);
         let top = filters.get("top").and_then(|v| v.as_i64()).unwrap_or(15);
-        let summary = crate::summary::build(
+        let filter = crate::directory::Filter {
+            department: filters
+                .get("department")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            group: filters
+                .get("group")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            office: filters
+                .get("office")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+        };
+        let summary = crate::summary::build_with(
             &client,
             tenant.id,
             &tenant.name,
@@ -2542,6 +2556,7 @@ pub async fn generate_report_on_demand(
             range.to,
             user,
             top,
+            &filter,
         )
         .await?;
         crate::summary::render(&format, &summary).map_err(ApiError::bad_request)?
@@ -2619,7 +2634,21 @@ pub async fn generate_and_send_report(
             .and_then(|v| v.as_str())
             .map(String::from);
         let top = filters.get("top").and_then(|v| v.as_i64()).unwrap_or(15);
-        let summary = crate::summary::build(
+        let filter = crate::directory::Filter {
+            department: filters
+                .get("department")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            group: filters
+                .get("group")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            office: filters
+                .get("office")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+        };
+        let summary = crate::summary::build_with(
             &client,
             tenant.id,
             &tenant.name,
@@ -2628,6 +2657,7 @@ pub async fn generate_and_send_report(
             range.to,
             user,
             top,
+            &filter,
         )
         .await?;
         let rows = crate::summary::row_count(&summary);

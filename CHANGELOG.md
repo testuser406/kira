@@ -6,6 +6,17 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.18.0]
+
+### Added
+- Directory sources: Microsoft Entra ID (Graph API, app-only; `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`) and
+  Google Workspace (Admin SDK, service account with domain-wide delegation; `GOOGLE_SA_KEY_FILE`, `GOOGLE_ADMIN_EMAIL`), with
+  per-source "Sync now", optional `*_SYNC_MINUTES` schedules and last-sync status on the Directory page.
+  Network calls are not covered by automated tests (no tenant in CI): parsing and token signing are.
+- Device owner (Wi-Fi / BYOD): assign a user to a device (MAC); the owner's department shows in the devices list.
+- Scheduled, custom and shared Department and Safeguarding reports accept a `department`, `group` or `office` filter
+  (report builder: "Only this department").
+
 ## [1.17.0]
 
 ### Added

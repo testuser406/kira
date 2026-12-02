@@ -368,6 +368,12 @@ def main():
     check("safeguarding department filter answers", st == 200 and sgd.get("total") == 0, f"{st}")
     st, dep = admin.call("GET", "/api/v1/reports/summary?type=department&department=E2E%20Dept&from=24h")
     check("department report filter builds", st == 200 and dep.get("kpis") is not None, f"{st}")
+    check("unknown directory source refused", admin.call("POST", "/api/v1/directory/sync?source=nope")[0] == 400)
+    st, _ = admin.call("POST", "/api/v1/directory/sync?source=entra")
+    check("unconfigured entra sync refused", st == 400, f"{st}")
+    st, dv = admin.call("GET", "/api/v1/devices")
+    check("devices carry an owner field", st == 200 and all("owner" in d for d in dv.get("items", [])), f"{st}")
+    check("unknown device owner refused", admin.call("PUT", "/api/v1/devices/00:00:00:00:00:99/owner", {"owner": "dora"})[0] == 404)
     check("directory csv cleared", admin.call("DELETE", "/api/v1/directory?source=csv")[0] == 200)
 
     # ---- traffic categories (v1.12)

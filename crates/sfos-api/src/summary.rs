@@ -423,6 +423,7 @@ async fn build_one(
             to,
             user,
             top.clamp(5, 100),
+            &crate::directory::Filter::default(),
         )
         .await;
     }
@@ -1117,6 +1118,58 @@ async fn build_web(
         kpis,
         sections,
     })
+}
+
+/// Like `build`, with department/group/office filters (applied by the department and safeguarding reports).
+#[allow(clippy::too_many_arguments)]
+pub async fn build_with(
+    client: &tokio_postgres::Client,
+    tenant: Uuid,
+    tenant_name: &str,
+    report_type: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    user: Option<String>,
+    top: i64,
+    filter: &crate::directory::Filter,
+) -> Result<Summary, ApiError> {
+    if filter.is_set() {
+        if report_type == "department" {
+            return crate::directory::build_department_summary(
+                client,
+                tenant,
+                tenant_name,
+                from,
+                to,
+                filter,
+            )
+            .await;
+        }
+        if report_type == "safeguarding" {
+            return crate::safeguard::build_summary(
+                client,
+                tenant,
+                tenant_name,
+                from,
+                to,
+                user,
+                top.clamp(5, 100),
+                filter,
+            )
+            .await;
+        }
+    }
+    build(
+        client,
+        tenant,
+        tenant_name,
+        report_type,
+        from,
+        to,
+        user,
+        top,
+    )
+    .await
 }
 
 /// Build a report and annotate KPIs with the change versus the previous period.
@@ -1961,29 +2014,18 @@ pub async fn summary_report(
         group: q.group.clone(),
         office: q.office.clone(),
     };
-    let summary = if report_type == "department" && filter.is_set() {
-        crate::directory::build_department_summary(
-            &client,
-            tenant.id,
-            &tenant.name,
-            range.from,
-            range.to,
-            &filter,
-        )
-        .await?
-    } else {
-        build(
-            &client,
-            tenant.id,
-            &tenant.name,
-            report_type,
-            range.from,
-            range.to,
-            q.user.clone(),
-            q.top.unwrap_or(15),
-        )
-        .await?
-    };
+    let summary = build_with(
+        &client,
+        tenant.id,
+        &tenant.name,
+        report_type,
+        range.from,
+        range.to,
+        q.user.clone(),
+        q.top.unwrap_or(15),
+        &filter,
+    )
+    .await?;
     let mut summary = summary;
     let masked = crate::settings::masks_for(&state, &cu).await;
     if masked {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, CardHeader, Empty } from "./ui";
 
-interface Device { mac: string; first_seen: string; last_seen: string; last_ip: string | null; last_user: string | null; label: string; is_new: boolean }
+interface Device { mac: string; first_seen: string; last_seen: string; last_ip: string | null; last_user: string | null; label: string; is_new: boolean; owner: string | null; owner_department: string | null }
 interface Item { id: string; kind: string; value: string; note: string; severity: string; created_at: string }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -89,7 +89,7 @@ export function WatchPage({ tenant }: { tenant: string }) {
             <Empty title={tracking ? "No match" : "No devices yet"} hint={tracking ? "Try another search." : "MAC addresses appear once the firewall sends logs that include src_mac (firewall connection logs); give it a few minutes."} />
           ) : (
             <div className="overflow-x-auto"><table className="w-full text-left">
-              <thead className="text-[11px] uppercase text-slate-500"><tr><th>MAC</th><th>Label</th><th>Last IP</th><th>Last user</th><th>First seen</th><th>Last seen</th></tr></thead>
+              <thead className="text-[11px] uppercase text-slate-500"><tr><th>MAC</th><th>Label</th><th>Last IP</th><th>Last user</th><th>Owner</th><th>First seen</th><th>Last seen</th></tr></thead>
               <tbody>{devices.map((d) => (
                 <tr key={d.mac} className="border-t border-white/[0.05]">
                   <td className="py-1.5 font-mono">{d.mac} {d.is_new ? <Badge tone="emerald">new</Badge> : null}</td>
@@ -98,6 +98,7 @@ export function WatchPage({ tenant }: { tenant: string }) {
                       onKeyDown={(e) => { if (e.key === "Enter") void act(async () => { await post(`/api/v1/devices/${d.mac}/label`, "PUT", { label: labelText, tenant: tenant || undefined }); setEditMac(null); }, () => loadDevices(search)); if (e.key === "Escape") setEditMac(null); }} />
                   ) : <button type="button" className="text-sky-300 hover:underline" onClick={() => { setEditMac(d.mac); setLabelText(d.label); }}>{d.label || "add label"}</button>}</td>
                   <td className="font-mono">{d.last_ip ?? "-"}</td><td>{d.last_user ?? "-"}</td>
+                  <td><button type="button" className="text-sky-300 hover:underline" title="Who this device belongs to (Wi-Fi / BYOD)" onClick={() => { const o = window.prompt("Owner (user name, empty to clear)", d.owner ?? ""); if (o !== null) void act(() => post(`/api/v1/devices/${d.mac}/owner`, "PUT", { owner: o, tenant: tenant || undefined }), () => loadDevices(search)); }}>{d.owner ? `${d.owner}${d.owner_department ? ` (${d.owner_department})` : ""}` : "set owner"}</button></td>
                   <td>{new Date(d.first_seen).toLocaleString()}</td><td>{new Date(d.last_seen).toLocaleString()}</td>
                 </tr>
               ))}</tbody>

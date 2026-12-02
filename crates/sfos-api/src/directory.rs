@@ -277,19 +277,23 @@ pub async fn list(
         .query_one("SELECT count(*)::bigint FROM directory_users", &[])
         .await?
         .get(0);
-    let sync = client
-        .query_opt(
-            "SELECT last_run, ok, message, users FROM directory_sync WHERE id = 1",
-            &[],
-        )
-        .await?
-        .map(|r| {
-            json!({"last_run": r.get::<_, Option<DateTime<Utc>>>(0), "ok": r.get::<_, bool>(1),
-                   "message": r.get::<_, String>(2), "users": r.get::<_, i32>(3)})
-        });
+    let mut providers = Vec::new();
+    for source in SOURCES {
+        let sync = client
+            .query_opt(
+                "SELECT last_run, ok, message, users FROM directory_sync WHERE id = $1",
+                &[&source_id(source)],
+            )
+            .await?
+            .map(|r| {
+                json!({"last_run": r.get::<_, Option<DateTime<Utc>>>(0), "ok": r.get::<_, bool>(1),
+                       "message": r.get::<_, String>(2), "users": r.get::<_, i32>(3)})
+            });
+        providers.push(json!({"source": source, "configured": configured(source), "sync": sync}));
+    }
     Ok(Json(json!({
         "total": total, "users": users, "departments": departments, "offices": offices,
-        "groups": groups, "ldap_configured": LdapConfig::from_env().is_some(), "sync": sync
+        "groups": groups, "providers": providers
     })))
 }
 
@@ -298,15 +302,17 @@ pub struct ClearQuery {
     pub source: Option<String>,
 }
 
-/// DELETE /api/v1/directory?source=csv|ldap (admin)
+/// DELETE /api/v1/directory?source=csv|ldap|entra|google (admin)
 pub async fn clear(
     State(state): State<AppState>,
     Extension(cu): Extension<CurrentUser>,
     Query(q): Query<ClearQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let source = q.source.as_deref().unwrap_or("csv");
-    if !["csv", "ldap"].contains(&source) {
-        return Err(ApiError::bad_request("source must be csv or ldap"));
+    if !["csv", "ldap", "entra", "google"].contains(&source) {
+        return Err(ApiError::bad_request(
+            "source must be csv, ldap, entra or google",
+        ));
     }
     let client = state.store.pool().get().await?;
     let n = client
@@ -589,69 +595,119 @@ async fn fetch_ldap(cfg: &LdapConfig) -> Result<Vec<DirUser>, String> {
     Ok(out)
 }
 
-/// Run one LDAP sync and record the outcome.
-pub async fn sync_ldap(state: &AppState) -> Result<usize, String> {
-    let cfg =
-        LdapConfig::from_env().ok_or("LDAP is not configured (set LDAP_URL and LDAP_BASE_DN)")?;
-    let result = fetch_ldap(&cfg).await;
+pub const SOURCES: [&str; 3] = ["ldap", "entra", "google"];
+
+fn source_id(source: &str) -> i32 {
+    SOURCES
+        .iter()
+        .position(|s| *s == source)
+        .map_or(1, |i| i as i32 + 1)
+}
+
+fn configured(source: &str) -> bool {
+    match source {
+        "ldap" => LdapConfig::from_env().is_some(),
+        "entra" => crate::identity::EntraConfig::from_env().is_some(),
+        "google" => crate::identity::GoogleConfig::from_env().is_some(),
+        _ => false,
+    }
+}
+
+async fn fetch_source(source: &str) -> Result<Vec<DirUser>, String> {
+    match source {
+        "ldap" => fetch_ldap(&LdapConfig::from_env().ok_or("LDAP is not configured (set LDAP_URL and LDAP_BASE_DN)")?).await,
+        "entra" => crate::identity::fetch_entra(&crate::identity::EntraConfig::from_env().ok_or("Entra ID is not configured (set ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET)")?).await,
+        "google" => crate::identity::fetch_google(&crate::identity::GoogleConfig::from_env().ok_or("Google Workspace is not configured (set GOOGLE_SA_KEY_FILE and GOOGLE_ADMIN_EMAIL)")?).await,
+        _ => Err("unknown source".into()),
+    }
+}
+
+/// Run one sync of `source` (ldap, entra or google) and record the outcome.
+pub async fn sync_source(state: &AppState, source: &str) -> Result<usize, String> {
+    let result = fetch_source(source).await;
     let client = state.store.pool().get().await.map_err(|e| e.to_string())?;
     let (ok, msg, n) = match &result {
         Ok(users) => (true, String::new(), users.len()),
         Err(e) => (false, e.clone(), 0),
     };
     if let Ok(users) = &result {
-        upsert_users(&client, users, "ldap")
+        upsert_users(&client, users, source)
             .await
             .map_err(|_| "database error while saving users".to_string())?;
         let keep: Vec<String> = users.iter().map(|u| u.username.clone()).collect();
         let _ = client
             .execute(
-                "DELETE FROM directory_users WHERE source = 'ldap' AND NOT (username = ANY($1))",
-                &[&keep],
+                "DELETE FROM directory_users WHERE source = $2 AND NOT (username = ANY($1))",
+                &[&keep, &source],
             )
             .await;
     }
     let _ = client
         .execute(
-            "INSERT INTO directory_sync (id, last_run, ok, message, users) VALUES (1, now(), $1, $2, $3)
+            "INSERT INTO directory_sync (id, last_run, ok, message, users) VALUES ($4, now(), $1, $2, $3)
              ON CONFLICT (id) DO UPDATE SET last_run = now(), ok = $1, message = $2, users = $3",
-            &[&ok, &msg, &(n as i32)],
+            &[&ok, &msg, &(n as i32), &source_id(source)],
         )
         .await;
     result.map(|u| u.len())
 }
 
-/// POST /api/v1/directory/sync (admin)
+#[derive(Debug, Deserialize)]
+pub struct SyncQuery {
+    pub source: Option<String>,
+}
+
+/// POST /api/v1/directory/sync?source=ldap|entra|google (admin)
 pub async fn sync_now(
     State(state): State<AppState>,
     Extension(cu): Extension<CurrentUser>,
+    Query(q): Query<SyncQuery>,
 ) -> Result<Json<Value>, ApiError> {
+    let source = q.source.as_deref().unwrap_or("ldap");
+    if !SOURCES.contains(&source) {
+        return Err(ApiError::bad_request(
+            "source must be ldap, entra or google",
+        ));
+    }
     state
         .store
-        .audit(Some(&cu.0.username), "directory_sync", "ldap", None)
+        .audit(Some(&cu.0.username), "directory_sync", source, None)
         .await;
-    match sync_ldap(&state).await {
+    match sync_source(&state, source).await {
         Ok(n) => Ok(Json(json!({ "synced": n }))),
         Err(e) => Err(ApiError::bad_request(e)),
     }
 }
 
-/// Background LDAP sync every `LDAP_SYNC_MINUTES` (off when 0 or LDAP is not configured).
+fn sync_minutes(source: &str) -> u64 {
+    match source {
+        "ldap" => LdapConfig::from_env().map_or(0, |c| c.sync_minutes),
+        "entra" => crate::identity::EntraConfig::from_env().map_or(0, |c| c.sync_minutes),
+        "google" => crate::identity::GoogleConfig::from_env().map_or(0, |c| c.sync_minutes),
+        _ => 0,
+    }
+}
+
+/// Background sync per configured source every `<SOURCE>_SYNC_MINUTES` (off when 0).
 pub fn spawn_sync(state: AppState) {
-    let Some(cfg) = LdapConfig::from_env().filter(|c| c.sync_minutes > 0) else {
-        return;
-    };
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(cfg.sync_minutes * 60));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            match sync_ldap(&state).await {
-                Ok(n) => tracing::info!(users = n, "LDAP sync finished"),
-                Err(e) => tracing::warn!(%e, "LDAP sync failed"),
-            }
+    for source in SOURCES {
+        let mins = sync_minutes(source);
+        if mins == 0 {
+            continue;
         }
-    });
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(mins * 60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                match sync_source(&state, source).await {
+                    Ok(n) => tracing::info!(source, users = n, "directory sync finished"),
+                    Err(e) => tracing::warn!(source, %e, "directory sync failed"),
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
