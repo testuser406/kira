@@ -193,12 +193,14 @@ async fn api_tokens_authenticate_expire_and_revoke() {
     let store = Store::connect(&url, 4).expect("connect");
     store.migrate().await.expect("migrate");
     let name = format!("tok-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let live_hash = format!("hash-live-{name}");
+    let old_hash = format!("hash-old-{name}");
     let user = store
         .create_user(&name, "hash", "viewer")
         .await
         .expect("user");
     let live = store
-        .create_api_token(user.id, "ci", "read", "kira_abcdef", "hash-live", None)
+        .create_api_token(user.id, "ci", "read", "kira_abcdef", &live_hash, None)
         .await
         .expect("create");
     store
@@ -207,13 +209,13 @@ async fn api_tokens_authenticate_expire_and_revoke() {
             "old",
             "write",
             "kira_old",
-            "hash-old",
+            &old_hash,
             Some(chrono::Utc::now() - chrono::Duration::days(1)),
         )
         .await
         .expect("expired");
     let (who, scope) = store
-        .token_user("hash-live")
+        .token_user(&live_hash)
         .await
         .expect("q")
         .expect("found");
@@ -222,7 +224,7 @@ async fn api_tokens_authenticate_expire_and_revoke() {
         (name.as_str(), "read")
     );
     assert!(
-        store.token_user("hash-old").await.expect("q").is_none(),
+        store.token_user(&old_hash).await.expect("q").is_none(),
         "expired"
     );
     assert!(store.token_user("nope").await.expect("q").is_none());
@@ -244,7 +246,7 @@ async fn api_tokens_authenticate_expire_and_revoke() {
             .expect("d"),
         1
     );
-    assert!(store.token_user("hash-live").await.expect("q").is_none());
+    assert!(store.token_user(&live_hash).await.expect("q").is_none());
 }
 
 #[tokio::test]
