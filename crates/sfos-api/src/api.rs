@@ -1629,8 +1629,8 @@ pub async fn create_report_schedule(
     Json(payload): Json<CreateReportSchedule>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let tenant = resolve_tenant(&state, None).await?;
-    if !["csv", "pdf", "xlsx"].contains(&payload.format.as_str()) {
-        return Err(ApiError::bad_request("format must be csv or pdf"));
+    if !["csv", "pdf", "xlsx", "md"].contains(&payload.format.as_str()) {
+        return Err(ApiError::bad_request("format must be csv, pdf, xlsx or md"));
     }
     // Validate cron schedule and compute initial next_run
     let now = Utc::now();
@@ -2008,8 +2008,8 @@ pub async fn create_custom_report(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let tenant = resolve_tenant(&state, query.get("tenant").and_then(|v| v.as_str())).await?;
     let format = payload.format.unwrap_or_else(|| "pdf".to_string());
-    if !["csv", "pdf", "xlsx"].contains(&format.as_str()) {
-        return Err(ApiError::bad_request("format must be csv or pdf"));
+    if !["csv", "pdf", "xlsx", "md"].contains(&format.as_str()) {
+        return Err(ApiError::bad_request("format must be csv, pdf, xlsx or md"));
     }
     // If template_id is provided, merge template default_filters with payload filters
     let mut filters = payload.filters.unwrap_or(serde_json::json!({}));
@@ -2110,8 +2110,8 @@ pub async fn update_custom_report(
         return Err(ApiError::not_found("custom report not found"));
     }
     let format = payload.format.unwrap_or(report.format);
-    if !["csv", "pdf", "xlsx"].contains(&format.as_str()) {
-        return Err(ApiError::bad_request("format must be csv or pdf"));
+    if !["csv", "pdf", "xlsx", "md"].contains(&format.as_str()) {
+        return Err(ApiError::bad_request("format must be csv, pdf, xlsx or md"));
     }
     let new_filters = payload.filters.unwrap_or_else(|| report.filters.clone());
     let updated = ReportSchedule {
@@ -2500,8 +2500,8 @@ pub async fn generate_report_on_demand(
     let tenant = resolve_tenant(&state, query.get("tenant").and_then(|v| v.as_str())).await?;
 
     let format = payload.format.unwrap_or_else(|| "pdf".to_string());
-    if !["csv", "pdf", "xlsx"].contains(&format.as_str()) {
-        return Err(ApiError::bad_request("format must be csv or pdf"));
+    if !["csv", "pdf", "xlsx", "md"].contains(&format.as_str()) {
+        return Err(ApiError::bad_request("format must be csv, pdf, xlsx or md"));
     }
 
     let filters = payload.filters.unwrap_or(serde_json::json!({}));
@@ -2648,7 +2648,7 @@ pub async fn generate_and_send_report(
                 .and_then(|v| v.as_str())
                 .map(String::from),
         };
-        let summary = crate::summary::build_with(
+        let mut summary = crate::summary::build_with(
             &client,
             tenant.id,
             &tenant.name,
@@ -2660,6 +2660,9 @@ pub async fn generate_and_send_report(
             &filter,
         )
         .await?;
+        if filters.get("private").and_then(|v| v.as_bool()) == Some(true) {
+            crate::summary::make_private(&mut summary);
+        }
         let rows = crate::summary::row_count(&summary);
         let (content, _ct, extension) =
             crate::summary::render(&schedule.format, &summary).map_err(ApiError::bad_request)?;

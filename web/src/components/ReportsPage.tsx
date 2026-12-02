@@ -13,6 +13,8 @@ const TYPES: [string, string][] = [
   ["executive", "Executive summary"],
   ["online_productivity", "Online productivity"],
   ["user_overview", "User overview"],
+  ["safeguarding", "Safeguarding"],
+  ["department", "Department report"],
   ["internet_searches", "Internet searches"],
   ["youtube_videos", "YouTube videos"],
   ["user", "Users"],
@@ -25,7 +27,8 @@ const TYPES: [string, string][] = [
   ["activity_timeline", "Activity timeline"],
 ];
 const RANGES: [string, string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"], ["custom", "Custom range"]];
-const USER_TYPES = ["user_overview", "internet_searches", "youtube_videos"];
+const USER_TYPES = ["user_overview", "internet_searches", "youtube_videos", "safeguarding"];
+const DEPT_TYPES = ["department", "safeguarding"];
 const COLORS = ["#38bdf8", "#fb7185", "#34d399", "#fbbf24"];
 
 function fmt(v: number | string, unit: string): string {
@@ -42,6 +45,8 @@ export function ReportsPage({ tenant }: { tenant: string }) {
   const [cFrom, setCFrom] = useState("");
   const [cTo, setCTo] = useState("");
   const [user, setUser] = useState("");
+  const [department, setDepartment] = useState("");
+  const [priv, setPriv] = useState(false);
   const [top, setTop] = useState(15);
   const [data, setData] = useState<Summary | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -53,8 +58,10 @@ export function ReportsPage({ tenant }: { tenant: string }) {
     const p = new URLSearchParams({ tenant, type, from: custom ? new Date(cFrom).toISOString() : range === "custom" ? "24h" : range, top: String(top), format });
     if (custom && cTo) p.set("to", new Date(cTo).toISOString());
     if (USER_TYPES.includes(type) && user.trim()) p.set("user", user.trim());
+    if (DEPT_TYPES.includes(type) && department.trim()) p.set("department", department.trim());
+    if (priv) p.set("private", "true");
     return `/api/v1/reports/summary?${p}`;
-  }, [tenant, type, range, top, user, cFrom, cTo]);
+  }, [tenant, type, range, top, user, department, priv, cFrom, cTo]);
 
   const run = useCallback(async () => {
     if (type === "user_overview" && !user.trim()) { setErr("Enter a user name for the user overview"); return; }
@@ -75,6 +82,7 @@ export function ReportsPage({ tenant }: { tenant: string }) {
     const body: Record<string, unknown> = { tenant, type, from: p.get("from"), top, format, days: 7 };
     if (p.get("to")) body.to = p.get("to");
     if (p.get("user")) body.user = p.get("user");
+    if (priv) body.private = true;
     try {
       const r = await fetch("/api/v1/reports/share", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error(r.status === 403 ? "Administrator role required" : `HTTP ${r.status}`);
@@ -114,6 +122,14 @@ export function ReportsPage({ tenant }: { tenant: string }) {
               <input className={`${sel} mt-1 block`} value={user} placeholder="username or IP" onChange={(e) => setUser(e.target.value)} />
             </label>
           ) : null}
+          {DEPT_TYPES.includes(type) ? (
+            <label className="text-xs text-slate-500">Department (optional)
+              <input className={`${sel} mt-1 block`} value={department} placeholder="from the Directory" onChange={(e) => setDepartment(e.target.value)} />
+            </label>
+          ) : null}
+          <label className="flex items-center gap-1 text-xs text-slate-500" title="Aliases for users; searches, URLs, titles and videos are hidden. Applies to exports and share links.">
+            <input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} />Private mode
+          </label>
           <label className="text-xs text-slate-500">Top N
             <select className={`${sel} mt-1 block`} value={top} onChange={(e) => setTop(Number(e.target.value))}>
               {[10, 15, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
@@ -127,6 +143,7 @@ export function ReportsPage({ tenant }: { tenant: string }) {
             <a className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/5" href={qs("pdf")}>Export PDF</a>
             <a className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/5" href={qs("csv")}>Export CSV</a>
             <a className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/5" href={qs("xlsx")}>Export Excel</a>
+            <a className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/5" href={qs("md")}>Export Markdown</a>
             <button type="button" onClick={() => void share("pdf")} className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/5">Share link</button>
           </div>
         </div>

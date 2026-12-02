@@ -1224,6 +1224,9 @@ pub async fn build(
     Ok(cur)
 }
 
+/// Most rows of one table printed in a PDF.
+const PDF_MAX_ROWS: usize = 2_000;
+
 pub fn row_count(s: &Summary) -> i64 {
     s.sections.iter().map(|x| x.rows.len() as i64).sum()
 }
@@ -1588,7 +1591,19 @@ pub fn render_pdf(s: &Summary) -> Vec<u8> {
         if let Some(ch) = &sec.chart {
             pdf_chart(&mut p, &sec.title, ch);
         } else if !sec.columns.is_empty() {
-            pdf_table(&mut p, sec);
+            if sec.rows.len() > PDF_MAX_ROWS {
+                // Large tables would make a huge PDF: cap them and point to the full exports.
+                let mut capped = sec.clone();
+                let total = capped.rows.len();
+                capped.rows.truncate(PDF_MAX_ROWS);
+                capped.title = format!(
+                    "{} (first {PDF_MAX_ROWS} of {total} rows; use CSV or Excel for all)",
+                    sec.title
+                );
+                pdf_table(&mut p, &capped);
+            } else {
+                pdf_table(&mut p, sec);
+            }
         }
     }
     let total = p.pages.len();
@@ -1870,9 +1885,108 @@ pub fn render(format: &str, s: &Summary) -> Result<(Vec<u8>, &'static str, &'sta
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "xlsx",
         )),
+        "md" => Ok((render_markdown(s), "text/markdown; charset=utf-8", "md")),
         other => Err(format!(
-            "unsupported format {other:?} (use csv, xlsx or pdf)"
+            "unsupported format {other:?} (use csv, xlsx, pdf or md)"
         )),
+    }
+}
+
+fn md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace(['\n', '\r'], " ")
+}
+
+/// Markdown export: title, period, KPIs and one table per section (charts become label/value tables).
+pub fn render_markdown(s: &Summary) -> Vec<u8> {
+    let mut out = format!(
+        "# {}\n\n{} - {} to {} (UTC), generated {}\n\n",
+        s.title,
+        s.tenant,
+        s.from.format("%Y-%m-%d %H:%M"),
+        s.to.format("%Y-%m-%d %H:%M"),
+        s.generated.format("%Y-%m-%d %H:%M")
+    );
+    if !s.kpis.is_empty() {
+        out.push_str("## Summary\n\n");
+        for k in &s.kpis {
+            out.push_str(&format!(
+                "- **{}**: {}\n",
+                md_cell(&k.label),
+                fmt_unit(k.value, k.unit)
+            ));
+        }
+        out.push('\n');
+    }
+    for sec in &s.sections {
+        out.push_str(&format!("## {}\n\n", md_cell(&sec.title)));
+        if let Some(n) = &sec.note {
+            out.push_str(&format!("_{}_\n\n", md_cell(n)));
+        }
+        if let Some(ch) = &sec.chart {
+            out.push_str("| Time |");
+            for d in &ch.datasets {
+                out.push_str(&format!(" {} |", md_cell(&d.name)));
+            }
+            out.push_str("\n| --- |");
+            out.push_str(&" --- |".repeat(ch.datasets.len()));
+            out.push('\n');
+            for (i, l) in ch.labels.iter().enumerate().take(500) {
+                out.push_str(&format!("| {} |", md_cell(l)));
+                for d in &ch.datasets {
+                    out.push_str(&format!(
+                        " {} |",
+                        fmt_unit(d.values.get(i).copied().unwrap_or(0.0), ch.unit)
+                    ));
+                }
+                out.push('\n');
+            }
+            out.push('\n');
+        } else if !sec.columns.is_empty() {
+            out.push_str(&format!(
+                "| {} |\n| {} |\n",
+                sec.columns
+                    .iter()
+                    .map(|c| md_cell(&c.name))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+                vec!["---"; sec.columns.len()].join(" | ")
+            ));
+            for r in &sec.rows {
+                let cells: Vec<String> = sec
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| md_cell(&fmt_cell(r.get(i).unwrap_or(&Value::Null), c.unit)))
+                    .collect();
+                out.push_str(&format!("| {} |\n", cells.join(" | ")));
+            }
+            out.push('\n');
+        }
+    }
+    out.into_bytes()
+}
+
+/// Private mode (for sharing): user names become aliases and anything that shows what people searched
+/// or browsed (searches, URLs, page titles, videos) is hidden.
+pub fn make_private(s: &mut Summary) {
+    const HIDE: [&str; 6] = ["search", "url", "term", "video", "title", "page"];
+    s.user = s.user.as_deref().map(crate::settings::alias);
+    for sec in &mut s.sections {
+        for (i, c) in sec.columns.iter().enumerate() {
+            let n = c.name.to_ascii_lowercase();
+            let hide = c.unit == "text" && HIDE.iter().any(|h| n.contains(h));
+            let user = c.unit == "text" && (n == "user" || n.starts_with("user "));
+            if hide || user {
+                for r in &mut sec.rows {
+                    if let Some(cell) = r.get_mut(i) {
+                        *cell = match (user, cell.as_str()) {
+                            (true, Some(v)) => json!(crate::settings::alias(v)),
+                            _ => json!("(hidden)"),
+                        };
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1928,6 +2042,48 @@ mod tests {
     }
 
     #[test]
+    fn markdown_export_has_tables_and_escapes_pipes() {
+        let mut s = sample();
+        s.sections[1].rows[0][0] = json!("a|b");
+        let md = String::from_utf8(render_markdown(&s)).unwrap();
+        assert!(md.starts_with("# "));
+        assert!(md.contains("| --- |"));
+        assert!(md.contains("a\\|b"));
+        assert_eq!(render("md", &s).unwrap().2, "md");
+    }
+
+    #[test]
+    fn private_mode_hides_searches_and_aliases_users() {
+        let mut s = sample();
+        s.sections.push(section(
+            "Matches",
+            vec![
+                col("User", "text"),
+                col("Search", "text"),
+                col("Count", "count"),
+            ],
+            vec![vec![json!("alice"), json!("secret query"), json!(3)]],
+        ));
+        make_private(&mut s);
+        let last = s.sections.last().unwrap();
+        assert_eq!(last.rows[0][1], json!("(hidden)"));
+        assert_ne!(last.rows[0][0], json!("alice"));
+        assert_eq!(last.rows[0][2], json!(3));
+    }
+
+    #[test]
+    fn pdf_caps_huge_tables() {
+        let mut s = sample();
+        s.sections[1].rows = (0..5000)
+            .map(|i| vec![json!(format!("s{i}")), json!(i), json!(i)])
+            .collect();
+        let t = std::time::Instant::now();
+        let pdf = render_pdf(&s);
+        assert!(pdf.starts_with(b"%PDF"));
+        assert!(t.elapsed().as_secs() < 20);
+    }
+
+    #[test]
     fn pdf_is_compact_and_valid() {
         let pdf = render_pdf(&sample());
         assert!(pdf.starts_with(b"%PDF-1.4"));
@@ -1976,6 +2132,8 @@ pub struct SummaryQuery {
     pub department: Option<String>,
     pub group: Option<String>,
     pub office: Option<String>,
+    /// Private mode: aliases for users, hides searches, URLs, titles and videos.
+    pub private: Option<bool>,
 }
 
 /// `GET /api/v1/reports/summary?type=&from=&to=&user=&top=&format=json|csv|pdf`
@@ -2030,6 +2188,9 @@ pub async fn summary_report(
     let masked = crate::settings::masks_for(&state, &cu).await;
     if masked {
         crate::settings::mask_summary(&mut summary);
+    }
+    if q.private.unwrap_or(false) {
+        make_private(&mut summary);
     }
     match q.format.as_deref().unwrap_or("json") {
         "json" => Ok(axum::Json(&summary).into_response()),

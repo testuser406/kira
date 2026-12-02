@@ -23,6 +23,8 @@ pub struct ShareBody {
     pub top: Option<i64>,
     pub format: Option<String>,
     pub days: Option<i64>,
+    /// Private mode: aliases for users, hides searches, URLs, titles and videos.
+    pub private: Option<bool>,
 }
 
 fn token() -> String {
@@ -42,8 +44,8 @@ pub async fn create(
         return Err(ApiError::bad_request("unknown report type"));
     }
     let format = b.format.as_deref().unwrap_or("pdf");
-    if !["pdf", "csv", "xlsx"].contains(&format) {
-        return Err(ApiError::bad_request("format must be pdf, csv or xlsx"));
+    if !["pdf", "csv", "xlsx", "md"].contains(&format) {
+        return Err(ApiError::bad_request("format must be pdf, csv, xlsx or md"));
     }
     let user = b
         .user
@@ -71,9 +73,9 @@ pub async fn create(
     let client = state.store.pool().get().await?;
     client
         .execute(
-            "INSERT INTO report_shares (token, tenant_id, report_type, from_ts, to_ts, user_key, top_n, format, masked, created_by, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            &[&token, &tenant.id, &b.report_type, &range.from, &range.to, &user, &(b.top.unwrap_or(15).clamp(5, 100) as i32), &format, &masked, &cu.0.username, &expires],
+            "INSERT INTO report_shares (token, tenant_id, report_type, from_ts, to_ts, user_key, top_n, format, masked, created_by, expires_at, private)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            &[&token, &tenant.id, &b.report_type, &range.from, &range.to, &user, &(b.top.unwrap_or(15).clamp(5, 100) as i32), &format, &masked, &cu.0.username, &expires, &b.private.unwrap_or(false)],
         )
         .await?;
     state
@@ -122,7 +124,7 @@ pub async fn open(State(state): State<AppState>, Path(token): Path<String>) -> R
     };
     let Ok(Some(row)) = client
         .query_opt(
-            "SELECT s.tenant_id, t.name, s.report_type, s.from_ts, s.to_ts, s.user_key, s.top_n, s.format, s.masked
+            "SELECT s.tenant_id, t.name, s.report_type, s.from_ts, s.to_ts, s.user_key, s.top_n, s.format, s.masked, s.private
              FROM report_shares s JOIN tenants t ON t.id = s.tenant_id
              WHERE s.token = $1 AND s.expires_at > now()",
             &[&token],
@@ -131,7 +133,7 @@ pub async fn open(State(state): State<AppState>, Path(token): Path<String>) -> R
     else {
         return not_found();
     };
-    let (tenant_id, name, rtype, from, to, user, top, format, masked): (
+    let (tenant_id, name, rtype, from, to, user, top, format, masked, private): (
         uuid::Uuid,
         String,
         String,
@@ -140,6 +142,7 @@ pub async fn open(State(state): State<AppState>, Path(token): Path<String>) -> R
         Option<String>,
         i32,
         String,
+        bool,
         bool,
     ) = (
         row.get(0),
@@ -151,6 +154,7 @@ pub async fn open(State(state): State<AppState>, Path(token): Path<String>) -> R
         row.get(6),
         row.get(7),
         row.get(8),
+        row.get(9),
     );
     let Ok(mut summary) = crate::summary::build(
         &client,
@@ -168,6 +172,9 @@ pub async fn open(State(state): State<AppState>, Path(token): Path<String>) -> R
     };
     if masked {
         crate::settings::mask_summary(&mut summary);
+    }
+    if private {
+        crate::summary::make_private(&mut summary);
     }
     let Ok((content, ct, ext)) = crate::summary::render(&format, &summary) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();

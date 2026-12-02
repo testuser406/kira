@@ -10,7 +10,7 @@ const PERIODS: [string, string][] = [
   ["30d", "30 days"],
   ["90d", "90 days"],
 ];
-const FORMATS: [string, string][] = [["pdf", "PDF"], ["xlsx", "Excel"], ["csv", "CSV"]];
+const FORMATS: [string, string][] = [["pdf", "PDF"], ["xlsx", "Excel"], ["csv", "CSV"], ["md", "Markdown"]];
 const TOPS = [10, 15, 25, 50, 100];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CATEGORY_LABEL: Record<string, string> = {
@@ -202,6 +202,9 @@ export function ReportBuilderDialog({
                 <Input value={String(filters.user ?? "")} placeholder="user name"
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => set("user", e.target.value.trim())} />
               </div>
+              <label className="flex items-center gap-1.5 text-xs text-slate-400" title="Aliases for users; searches, URLs, titles and videos are hidden.">
+                <input type="checkbox" checked={filters.private === true} onChange={(e) => set("private", e.target.checked)} />Private mode
+              </label>
               {["department", "safeguarding"].includes(String(filters.report_subtype ?? "")) ? (
                 <div>
                   <label className="mb-1 block text-[11px] text-slate-500" htmlFor="rb-dept">Only this department (optional)</label>

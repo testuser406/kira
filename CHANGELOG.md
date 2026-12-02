@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.20.0]
+
+### Added
+- Markdown (`md`) export for every summary report (screen export, schedules, custom reports, share links).
+- Private mode for exports, schedules, custom reports and share links: user names become aliases and searches, URLs,
+  page titles and videos are hidden (`private=true`).
+- Safeguarding and Department reports in the Reports page (with a department filter).
+- PDF tables are capped at 2000 rows per table with a note pointing to CSV/Excel, so very large reports stay fast.
+
 ## [1.19.0]
 
 ### Added
