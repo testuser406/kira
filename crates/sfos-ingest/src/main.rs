@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
             cfg.database_password.as_deref(),
             cfg.db_pool_size,
         )?;
+        store.set_url_archive_days(cfg.url_archive_days);
         store.migrate().await.context("database migration failed")?;
         let default_tenant = store
             .ensure_tenant(&cfg.tenant_slug, &cfg.tenant_name)
@@ -170,13 +171,17 @@ async fn main() -> Result<()> {
     }
     let ip_labels = pipeline::IpLabels::default();
     labeler::spawn(store.clone(), ip_labels.clone(), cfg.ptr_lookup);
+    let ip_users = pipeline::IpUsers::default();
+    labeler::spawn_ip_users(store.clone(), ip_users.clone());
     let writer_task = tokio::spawn(writer::run(
         store.clone(),
         rx,
         cfg.batch_size,
         cfg.batch_ms,
         metrics.clone(),
-        pipeline::Pipeline::new(cfg.pipeline.clone()).with_labels(ip_labels),
+        pipeline::Pipeline::new(cfg.pipeline.clone())
+            .with_labels(ip_labels)
+            .with_ip_users(ip_users),
     ));
     let maintenance_task = tokio::spawn(maintenance(
         store.clone(),
@@ -254,6 +259,9 @@ async fn maintenance(
         }
         if let Err(err) = store.drop_old_web_extracts().await {
             tracing::error!(%err, "failed to prune searches/videos");
+        }
+        if let Err(err) = store.drop_old_url_archive().await {
+            tracing::error!(%err, "failed to prune the URL archive");
         }
         if let Err(err) = store.drop_old_shares().await {
             tracing::error!(%err, "failed to prune report shares");

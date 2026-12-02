@@ -81,10 +81,32 @@ async fn migrations_apply_twice_and_seed_templates() {
         ),
         mk("http://example.com/", sfos_core::model::Action::Allowed),
     ];
+    for t in ["web_searches", "web_videos", "url_archive"] {
+        client
+            .execute(&format!("DELETE FROM {t} WHERE user_key = 'e2e-user'"), &[])
+            .await
+            .expect("reset test rows");
+    }
+    store.set_url_archive_days(30);
+    let mut web_events = events.clone();
+    for e in &mut web_events {
+        e.category_group = sfos_core::model::CategoryGroup::Web;
+        e.domain = Some("archive-test.example".into());
+    }
+    web_events[2].url = Some("http://archive-test.example/page?x=1".into());
     store
-        .copy_events(tenant.id, &events)
+        .copy_events(tenant.id, &web_events)
         .await
         .expect("copy events");
+    let archived: i64 = client
+        .query_one(
+            "SELECT count(*) FROM url_archive WHERE tenant_id = $1 AND user_key = 'e2e-user' AND domain = 'archive-test.example' AND url LIKE 'http://archive-test.example/page%'",
+            &[&tenant.id],
+        )
+        .await
+        .expect("archive")
+        .get(0);
+    assert!(archived >= 1, "visited URL archived");
     let n: i64 = client
         .query_one(
             "SELECT count(*) FROM web_searches WHERE term = 'rust axum' AND user_key = 'e2e-user'",

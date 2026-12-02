@@ -73,6 +73,9 @@ pub struct PipelineConfig {
 /// Destination address -> (application, category), refreshed in the background.
 pub type IpLabels = Arc<RwLock<HashMap<String, (String, String)>>>;
 
+/// (tenant, source IP) -> user from the imported Wi-Fi IP map, refreshed in the background.
+pub type IpUsers = Arc<RwLock<HashMap<(Uuid, String), String>>>;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Keep,
@@ -97,6 +100,7 @@ pub struct Pipeline {
     ips: HashMap<(Uuid, String), Entry>,
     since_purge: usize,
     labels: IpLabels,
+    ip_users: IpUsers,
 }
 
 impl Pipeline {
@@ -106,7 +110,13 @@ impl Pipeline {
             ips: HashMap::new(),
             since_purge: 0,
             labels: IpLabels::default(),
+            ip_users: IpUsers::default(),
         }
+    }
+
+    pub fn with_ip_users(mut self, ip_users: IpUsers) -> Self {
+        self.ip_users = ip_users;
+        self
     }
 
     pub fn with_labels(mut self, labels: IpLabels) -> Self {
@@ -149,6 +159,19 @@ impl Pipeline {
         }
         if self.cfg.classify_traffic {
             self.classify(ev);
+        }
+        // The imported IP map names lines the firewall could not attribute (Wi-Fi users).
+        if ev.user_name.as_deref().is_none_or(str::is_empty) {
+            let mapped = ev.src_ip.as_ref().and_then(|ip| {
+                self.ip_users
+                    .read()
+                    .ok()
+                    .and_then(|m| m.get(&(tenant, ip.clone())).cloned())
+            });
+            if let Some(user) = mapped {
+                ev.user_name = Some(user);
+                return Outcome::ResolvedUser;
+            }
         }
         if !self.cfg.resolve_users {
             return Outcome::Keep;
@@ -308,6 +331,24 @@ mod tests {
             Pipeline::new(cfg(&[NoiseRule::Dns])).process(t, &mut dns),
             Outcome::Filtered
         );
+    }
+
+    #[test]
+    fn imported_ip_map_names_anonymous_lines_but_not_named_ones() {
+        let t = Uuid::nil();
+        let map = IpUsers::default();
+        map.write()
+            .unwrap()
+            .insert((t, "10.5.0.9".into()), "wifi.user".into());
+        let mut p = Pipeline::new(cfg(&[])).with_ip_users(map);
+        let mut anon = ev(1000, "10.5.0.9", None);
+        assert_eq!(p.process(t, &mut anon), Outcome::ResolvedUser);
+        assert_eq!(anon.user_name.as_deref(), Some("wifi.user"));
+        let mut named = ev(1000, "10.5.0.9", Some("bob"));
+        p.process(t, &mut named);
+        assert_eq!(named.user_name.as_deref(), Some("bob"));
+        let mut other = ev(1000, "10.5.0.10", None);
+        assert_eq!(p.process(t, &mut other), Outcome::Keep);
     }
 
     #[test]

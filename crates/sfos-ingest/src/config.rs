@@ -20,6 +20,8 @@ pub struct Config {
     pub allowed_sources: Vec<IpNet>,
     pub default_tz_offset_minutes: i32,
     pub retention_hours: i64,
+    /// Days of visited URLs kept for forensic drill-down (0 = off).
+    pub url_archive_days: i64,
     pub keep_extended_attributes: bool,
     pub batch_size: usize,
     pub batch_ms: u64,
@@ -55,6 +57,7 @@ impl Config {
             allowed_sources: parse_networks(std::env::var("ALLOWED_SOURCES").ok().as_deref())?,
             default_tz_offset_minutes,
             retention_hours: env_parse("RETENTION_HOURS", 6)?.clamp(1, 168),
+            url_archive_days: env_parse("URL_ARCHIVE_DAYS", 30)?.clamp(0, 365),
             keep_extended_attributes: env_bool("KEEP_EXTENDED_ATTRIBUTES", false)?,
             batch_size: env_parse::<usize>("BATCH_SIZE", 5_000)?.clamp(1, 10_000),
             batch_ms: env_parse::<u64>("BATCH_MS", 2_000)?.clamp(50, 60_000),

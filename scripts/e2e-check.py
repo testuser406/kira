@@ -5,7 +5,7 @@ pipeline (noise filtering + IP->user resolution) using real SFOS-shaped syslog.
   python3 scripts/e2e-check.py --api http://127.0.0.1:8080 --collector http://127.0.0.1:8081 \
       --syslog 127.0.0.1:5514 --user admin --password '...' [--drop-noise conn_start,ip_spoof_broadcast]
 """
-import argparse, http.cookiejar, ssl, json, socket, sys, time, urllib.error, urllib.request
+import argparse, http.cookiejar, ssl, json, socket, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -375,6 +375,26 @@ def main():
     check("devices carry an owner field", st == 200 and all("owner" in d for d in dv.get("items", [])), f"{st}")
     check("unknown device owner refused", admin.call("PUT", "/api/v1/devices/00:00:00:00:00:99/owner", {"owner": "dora"})[0] == 404)
     check("directory csv cleared", admin.call("DELETE", "/api/v1/directory?source=csv")[0] == 200)
+
+    # ---- Wi-Fi IP map + device sorting (v1.19)
+    check("ip map needs ip column", admin.call("POST", "/api/v1/ip-users/import", raw="a,b\n1,2\n", ctype="text/csv")[0] == 400)
+    st, im = admin.call("POST", "/api/v1/ip-users/import", raw="ip,username\n10.77.0.5,E2E\\wifi.one\n10.77.0.6,wifi.two\nbogus,x\n", ctype="text/csv")
+    check("ip map imported", st == 200 and im.get("imported") == 2 and im.get("rejected") == 1, f"{st} {im}")
+    st, ml = admin.call("GET", "/api/v1/ip-users?search=wifi")
+    check("ip map listed in IP order", st == 200 and [i["ip"] for i in ml.get("items", [])] == ["10.77.0.5", "10.77.0.6"], f"{st}")
+    for srt in ("ip", "mac", "seen"):
+        st, dv = admin.call("GET", f"/api/v1/devices?sort={srt}")
+        check(f"devices sort={srt} answers", st == 200 and all("pool" in d for d in dv.get("items", [])), f"{st}")
+    check("ip map cleared", admin.call("DELETE", "/api/v1/ip-users")[0] == 200)
+
+    # ---- URL archive (v1.19)
+    st, ua = admin.call("GET", "/api/v1/urls?from=24h&limit=5")
+    check("url archive answers", st == 200 and isinstance(ua.get("items"), list), f"{st}")
+    check("bad url archive action refused", admin.call("GET", "/api/v1/urls?action=maybe")[0] == 400)
+    if ua.get("items"):
+        it = ua["items"][0]
+        st, one = admin.call("GET", "/api/v1/urls?domain=" + urllib.parse.quote(it["domain"]) + "&limit=1")
+        check("url archive domain filter matches", st == 200 and len(one.get("items", [])) == 1, f"{st}")
 
     # ---- traffic categories (v1.12)
     st, tc = admin.call("GET", "/api/v1/traffic/categories?hours=24")

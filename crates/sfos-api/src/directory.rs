@@ -29,7 +29,7 @@ pub fn normalise_user(raw: &str) -> String {
     s.to_ascii_lowercase()
 }
 
-fn split_csv_line(line: &str) -> Vec<String> {
+pub(crate) fn split_csv_line(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

@@ -138,7 +138,7 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
             <ul className="max-h-48 overflow-auto">
               {profile.hits.map((h, i) => <li key={i} className="border-t border-white/5 py-1">{new Date(h.ts).toLocaleString()} - {h.term} <Badge tone="slate">{h.group_name}</Badge></li>)}
             </ul>
-            <Button size="sm" onClick={() => setProfile(null)}>Close</Button>
+            <div className="flex gap-2"><a className="text-sky-300 hover:underline" href={`#/urls?user=${encodeURIComponent(profile.user)}`}>View this user's URLs</a><Button size="sm" onClick={() => setProfile(null)}>Close</Button></div>
           </div>
         </Card>
       ) : null}

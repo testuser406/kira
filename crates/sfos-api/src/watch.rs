@@ -157,9 +157,26 @@ pub struct TenantQuery {
     pub search: Option<String>,
     pub limit: Option<i64>,
     pub id: Option<Uuid>,
+    /// `seen` (default), `ip` (numeric, so pools stay together) or `mac`.
+    pub sort: Option<String>,
 }
 
-/// GET /api/v1/devices?search=
+/// GET /api/v1/devices?search=&sort=seen|ip|mac
+/// IP pool of an address: the /24 for IPv4 (`10.1.2.0/24`), the /64 for IPv6.
+pub fn ip_pool(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(a)) => {
+            let o = a.octets();
+            format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+        }
+        Ok(std::net::IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Err(_) => String::new(),
+    }
+}
+
 pub async fn devices(
     State(state): State<AppState>,
     Extension(cu): Extension<CurrentUser>,
@@ -177,14 +194,25 @@ pub async fn devices(
     let rows = client
         .query(
             "SELECT d.mac, d.first_seen, d.last_seen, d.last_ip, d.last_user, d.label, d.owner,
-                    COALESCE(du.department, '')
+                    COALESCE(du.department, ''), m.username
              FROM devices d LEFT JOIN directory_users du ON du.username = lower(d.owner)
+             LEFT JOIN ip_user_map m ON m.tenant_id = d.tenant_id AND m.ip = d.last_ip
              WHERE d.tenant_id = $1
                AND ($2 = '' OR d.mac LIKE '%' || $3 || '%' OR lower(d.label) LIKE '%' || $3 || '%'
                     OR d.last_ip LIKE '%' || $3 || '%' OR lower(coalesce(d.last_user, '')) LIKE '%' || $3 || '%'
                     OR lower(d.owner) LIKE '%' || $3 || '%')
-             ORDER BY d.last_seen DESC LIMIT $4",
-            &[&tenant.id, &search, &like_escape(&search), &q.limit.unwrap_or(500).clamp(1, 2000)],
+             ORDER BY CASE $5::text
+                        WHEN 'ip' THEN CASE WHEN d.last_ip ~ '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' THEN d.last_ip::inet END
+                      END NULLS LAST,
+                      CASE WHEN $5::text = 'mac' THEN d.mac END,
+                      d.last_seen DESC LIMIT $4",
+            &[
+                &tenant.id,
+                &search,
+                &like_escape(&search),
+                &q.limit.unwrap_or(500).clamp(1, 2000),
+                &q.sort.as_deref().unwrap_or("seen"),
+            ],
         )
         .await?;
     let baseline: Option<DateTime<Utc>> = client
@@ -208,6 +236,8 @@ pub async fn devices(
                 "last_ip": r.get::<_, Option<String>>(3),
                 "last_user": if masked { user.as_deref().map(crate::settings::alias) } else { user },
                 "label": r.get::<_, String>(5),
+                "pool": r.get::<_, Option<String>>(3).as_deref().map(ip_pool),
+                "mapped_user": if masked { Value::Null } else { json!(r.get::<_, Option<String>>(8)) },
                 "owner": if masked { Value::Null } else { json!(r.get::<_, String>(6)) },
                 "owner_department": if masked { Value::Null } else { json!(r.get::<_, String>(7)) },
                 "is_new": established && now - first < Duration::hours(24),
@@ -436,6 +466,13 @@ pub async fn delete_watch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ip_pools_group_addresses() {
+        assert_eq!(super::ip_pool("10.1.2.77"), "10.1.2.0/24");
+        assert_eq!(super::ip_pool("2001:db8:1:2:3::9"), "2001:db8:1:2::/64");
+        assert_eq!(super::ip_pool("garbage"), "");
+    }
+
     use super::*;
 
     #[test]

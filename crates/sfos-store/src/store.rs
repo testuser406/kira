@@ -153,6 +153,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0038_identity_sources",
         include_str!("../migrations/0038_identity_sources.sql"),
     ),
+    (
+        "0039_url_archive",
+        include_str!("../migrations/0039_url_archive.sql"),
+    ),
+    (
+        "0040_ip_user_map",
+        include_str!("../migrations/0040_ip_user_map.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).
@@ -255,9 +263,29 @@ pub struct AlertInstance {
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: Pool,
+    /// Days of URLs to archive (0 = off); set by the collector.
+    url_archive_days: std::sync::Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl Store {
+    /// All static IP -> user mappings (tenant, ip, username).
+    pub async fn load_ip_users(&self) -> Result<Vec<(Uuid, String, String)>> {
+        let client = self.pool.get().await?;
+        let rows = client
+            .query("SELECT tenant_id, ip, username FROM ip_user_map", &[])
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
+    }
+
+    /// Archive visited URLs for this many days (0 disables the archive).
+    pub fn set_url_archive_days(&self, days: i64) {
+        self.url_archive_days
+            .store(days.clamp(0, 365), std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn connect(database_url: &str, max_size: usize) -> Result<Self> {
         Self::connect_with_password(database_url, None, max_size)
     }
@@ -292,7 +320,10 @@ impl Store {
             .runtime(Runtime::Tokio1)
             .build()
             .context("failed to build postgres pool")?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            url_archive_days: Default::default(),
+        })
     }
 
     pub fn pool(&self) -> &Pool {
@@ -582,7 +613,16 @@ impl Store {
             }
         }
         let t_min = starts.elapsed().as_millis();
-        if let Err(err) = Self::insert_web_extracts(&mut tx, tenant_id, events).await {
+        if let Err(err) = Self::insert_web_extracts(
+            &mut tx,
+            tenant_id,
+            events,
+            self.url_archive_days
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > 0,
+        )
+        .await
+        {
             tracing::error!(%err, "search/video extraction failed; events kept");
         }
         let t_web = starts.elapsed().as_millis();
@@ -682,8 +722,11 @@ impl Store {
         tx: &mut tokio_postgres::Transaction<'_>,
         tenant_id: Uuid,
         events: &[Event],
+        archive: bool,
     ) -> Result<()> {
         use sfos_core::model::Action;
+        let mut ar: [Vec<String>; 6] = Default::default();
+        let (mut at, mut ab) = (vec![], vec![]);
         let (mut st, mut su, mut se, mut sq, mut sb) = (vec![], vec![], vec![], vec![], vec![]);
         let (mut vt, mut vu, mut vi, mut vb) = (vec![], vec![], vec![], vec![]);
         for e in events {
@@ -697,6 +740,16 @@ impl Store {
                 .or_else(|| e.src_ip.clone());
             let Some(user) = user else { continue };
             let blocked = e.action == Some(Action::Blocked);
+            if archive && e.category_group == sfos_core::model::CategoryGroup::Web {
+                at.push(e.ts);
+                ab.push(e.sent_bytes.unwrap_or(0) + e.recv_bytes.unwrap_or(0));
+                ar[0].push(user.clone());
+                ar[1].push(e.src_ip.clone().unwrap_or_default());
+                ar[2].push(e.domain.clone().unwrap_or_default());
+                ar[3].push(url.chars().take(500).collect());
+                ar[4].push(e.category.clone().unwrap_or_default());
+                ar[5].push(if blocked { "blocked" } else { "allowed" }.to_string());
+            }
             if let Some(s) = sfos_core::webextract::search_term(url) {
                 st.push(e.ts);
                 su.push(user.clone());
@@ -711,11 +764,19 @@ impl Store {
                 vb.push(blocked);
             }
         }
-        if st.is_empty() && vt.is_empty() {
+        if st.is_empty() && vt.is_empty() && at.is_empty() {
             return Ok(());
         }
         let sp = tx.transaction().await?;
         let res: Result<()> = async {
+            if !at.is_empty() {
+                sp.execute(
+                    "INSERT INTO url_archive (tenant_id, ts, bytes, user_key, src_ip, domain, url, category, action)
+                     SELECT $1, * FROM UNNEST($2::timestamptz[], $3::bigint[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[])",
+                    &[&tenant_id, &at, &ab, &ar[0], &ar[1], &ar[2], &ar[3], &ar[4], &ar[5]],
+                )
+                .await?;
+            }
             if !st.is_empty() {
                 sp.execute(
                     "INSERT INTO web_searches (tenant_id, ts, user_key, engine, term, blocked)
@@ -1020,6 +1081,32 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Remove archived URLs older than the configured days, in batches.
+    pub async fn drop_old_url_archive(&self) -> Result<u64> {
+        let days = self
+            .url_archive_days
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if days <= 0 {
+            return Ok(0);
+        }
+        let client = self.pool.get().await?;
+        let mut total = 0;
+        for _ in 0..200 {
+            let n = client
+                .execute(
+                    "DELETE FROM url_archive WHERE id IN (
+                         SELECT id FROM url_archive WHERE ts < now() - make_interval(days => $1::int) LIMIT 20000)",
+                    &[&(days as i32)],
+                )
+                .await?;
+            total += n;
+            if n < 20000 {
+                break;
+            }
+        }
+        Ok(total)
     }
 
     /// Searches and video views are personal data: keep 90 days.

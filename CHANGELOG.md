@@ -6,6 +6,18 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.19.0]
+
+### Added
+- URL archive for forensic drill-down: the collector keeps every logged web URL (user, source IP, domain, category,
+  result, size) for `URL_ARCHIVE_DAYS` days (default 30, 0 = off, max 365). New URL Archive page and
+  `GET /api/v1/urls` (filters: user, domain incl. subdomains, URL contains, result, period; paged with `before_id`).
+  The Safeguarding user profile links to the user's URLs; names and source IPs are masked for masked viewers.
+- Wi-Fi IP map: upload a CSV (`ip`, `username`) on Watchlist & Devices; the collector names traffic from those IPs that the
+  firewall could not attribute to a user (refreshed every minute; a new upload replaces the old map). Mapped users also show
+  in the devices list. `POST /api/v1/ip-users/import`, `GET/DELETE /api/v1/ip-users`.
+- Devices can be sorted by IP pool (numeric, with the /24 or /64 pool shown), MAC or last seen (`sort=ip|mac|seen`).
+
 ## [1.18.0]
 
 ### Added

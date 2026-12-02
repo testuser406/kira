@@ -11,6 +11,25 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::pipeline::IpLabels;
 
+/// Keep the imported Wi-Fi IP -> user map current (refreshed every minute).
+pub fn spawn_ip_users(store: Store, map: crate::pipeline::IpUsers) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            match store.load_ip_users().await {
+                Ok(rows) => {
+                    let m = rows.into_iter().map(|(t, ip, u)| ((t, ip), u)).collect();
+                    if let Ok(mut guard) = map.write() {
+                        *guard = m;
+                    }
+                }
+                Err(err) => tracing::warn!(%err, "loading the IP user map failed"),
+            }
+        }
+    });
+}
+
 pub fn spawn(store: Store, labels: IpLabels, ptr_lookup: bool) {
     // Refresh the shared map every minute (also once right away).
     {
