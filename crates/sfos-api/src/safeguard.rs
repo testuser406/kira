@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -157,7 +157,7 @@ pub fn matches(g: &Group, rules: &Rules, text: &str) -> Option<String> {
 }
 
 pub async fn load_rules(
-    client: &deadpool_postgres::Client,
+    client: &tokio_postgres::Client,
     tenant: Uuid,
 ) -> Result<HashMap<String, Rules>, ApiError> {
     let mut map: HashMap<String, Rules> = GROUPS
@@ -212,6 +212,50 @@ pub async fn load_rules(
     Ok(map)
 }
 
+/// Weight of one match by group severity.
+fn severity_weight(sev: &str) -> f64 {
+    match sev {
+        "high" => 10.0,
+        "medium" => 4.0,
+        _ => 1.0,
+    }
+}
+
+/// Searches between 22:00 and 05:59 UTC count 1.5x.
+fn is_night(ts: DateTime<Utc>) -> bool {
+    let h = ts.hour();
+    !(6..22).contains(&h)
+}
+
+/// Risk score for one user: severity-weighted matches (night boost), +5 per extra active day,
+/// +3 per extra group. `hits` = (time, severity, group).
+pub fn risk_score(hits: &[(DateTime<Utc>, &str, &str)]) -> i64 {
+    let mut total = 0.0;
+    let mut days = std::collections::HashSet::new();
+    let mut groups = std::collections::HashSet::new();
+    for (ts, sev, g) in hits {
+        total += severity_weight(sev) * if is_night(*ts) { 1.5 } else { 1.0 };
+        days.insert(ts.date_naive());
+        groups.insert(*g);
+    }
+    total +=
+        5.0 * days.len().saturating_sub(1) as f64 + 3.0 * groups.len().saturating_sub(1) as f64;
+    total.round() as i64
+}
+
+fn scores_by_user(hits: &[Hit]) -> HashMap<&str, i64> {
+    let mut per: HashMap<&str, Vec<ScoreInput>> = HashMap::new();
+    for h in hits {
+        per.entry(h.user.as_str())
+            .or_default()
+            .push((h.ts, h.group.severity, h.group.key));
+    }
+    per.into_iter().map(|(u, v)| (u, risk_score(&v))).collect()
+}
+
+type ScoreInput<'a> = (DateTime<Utc>, &'a str, &'a str);
+type UserAgg<'a> = (i64, Vec<&'a str>, DateTime<Utc>);
+
 struct Hit {
     ts: DateTime<Utc>,
     user: String,
@@ -223,7 +267,7 @@ struct Hit {
 }
 
 async fn find_hits(
-    client: &deadpool_postgres::Client,
+    client: &tokio_postgres::Client,
     tenant: Uuid,
     since: DateTime<Utc>,
     only: Option<&str>,
@@ -345,12 +389,18 @@ pub async fn report(
             json!({"key": g.key, "name": g.name, "severity": g.severity, "hits": n, "users": users.len()})
         })
         .collect();
+    let scores = scores_by_user(&hits);
     let mut users: Vec<(&&str, &(i64, Vec<&str>))> = by_user.iter().collect();
-    users.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    users.sort_by(|a, b| {
+        scores[*b.0]
+            .cmp(&scores[*a.0])
+            .then(b.1 .0.cmp(&a.1 .0))
+            .then(a.0.cmp(b.0))
+    });
     let users: Vec<Value> = users
         .into_iter()
         .take(50)
-        .map(|(u, (n, gs))| json!({"user": name(u), "hits": n, "groups": gs}))
+        .map(|(u, (n, gs))| json!({"user": name(u), "hits": n, "groups": gs, "score": scores[*u]}))
         .collect();
     let recent: Vec<Value> = hits
         .iter()
@@ -364,6 +414,218 @@ pub async fn report(
     Ok(Json(json!({
         "days": days, "total": hits.len(), "groups": groups, "users": users, "hits": recent
     })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserQ {
+    pub tenant: Option<String>,
+    pub user: Option<String>,
+    pub days: Option<i64>,
+}
+
+/// GET /api/v1/safeguarding/user?user=&days=30 - risk profile of one user (not available to masked viewers).
+pub async fn user_profile(
+    State(state): State<AppState>,
+    Extension(cu): Extension<CurrentUser>,
+    Query(q): Query<UserQ>,
+) -> Result<Json<Value>, ApiError> {
+    let tenant = resolve_tenant(&state, q.tenant.as_deref()).await?;
+    if crate::settings::masks_for(&state, &cu).await {
+        return Err(ApiError::bad_request(
+            "user profiles are hidden while user names are masked",
+        ));
+    }
+    let user = q.user.as_deref().map(str::trim).unwrap_or("");
+    if user.is_empty() {
+        return Err(ApiError::bad_request("user is required"));
+    }
+    let days = q.days.unwrap_or(30).clamp(1, 90);
+    let client = state.store.pool().get().await?;
+    let hits: Vec<Hit> = find_hits(&client, tenant.id, Utc::now() - Duration::days(days), None)
+        .await?
+        .into_iter()
+        .filter(|h| h.user.eq_ignore_ascii_case(user))
+        .collect();
+    let score = scores_by_user(&hits).values().next().copied().unwrap_or(0);
+    let mut daily: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut by_group: HashMap<&str, i64> = HashMap::new();
+    for h in &hits {
+        *daily
+            .entry(h.ts.format("%Y-%m-%d").to_string())
+            .or_default() += 1;
+        *by_group.entry(h.group.name).or_default() += 1;
+    }
+    let mut groups: Vec<(&str, i64)> = by_group.into_iter().collect();
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    Ok(Json(json!({
+        "user": user, "days": days, "score": score, "total": hits.len(),
+        "daily": daily.into_iter().map(|(d, n)| json!({"day": d, "count": n})).collect::<Vec<_>>(),
+        "groups": groups.into_iter().map(|(g, n)| json!({"group": g, "count": n})).collect::<Vec<_>>(),
+        "hits": hits.iter().take(100).map(|h| json!({
+            "ts": h.ts, "term": h.term, "engine": h.engine, "blocked": h.blocked,
+            "group_name": h.group.name, "severity": h.group.severity})).collect::<Vec<_>>(),
+    })))
+}
+
+/// Safeguarding summary report (users ranked by risk, groups, matches) for the report engine.
+#[allow(clippy::too_many_arguments)]
+pub async fn build_summary(
+    client: &tokio_postgres::Client,
+    tenant: Uuid,
+    tenant_name: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    user: Option<String>,
+    top: i64,
+) -> Result<crate::summary::Summary, ApiError> {
+    use crate::summary::{col, kpi, section, ts_label, Chart, Dataset, Summary};
+    let mut hits = find_hits(client, tenant, from, None).await?;
+    hits.retain(|h| {
+        h.ts < to
+            && user
+                .as_deref()
+                .is_none_or(|u| h.user.eq_ignore_ascii_case(u))
+    });
+    let scores = scores_by_user(&hits);
+    let day = (to - from) > Duration::hours(72);
+    let gran = if day { "day" } else { "hour" };
+    let fmt = if day { "%b %d" } else { "%d %H:00" };
+
+    let mut users: HashMap<&str, UserAgg> = HashMap::new();
+    for h in &hits {
+        let e = users.entry(h.user.as_str()).or_insert((0, vec![], h.ts));
+        e.0 += 1;
+        if !e.1.contains(&h.group.name) {
+            e.1.push(h.group.name);
+        }
+        e.2 = e.2.max(h.ts);
+    }
+    let top_score = scores.values().copied().max().unwrap_or(0);
+    let groups_hit = GROUPS
+        .iter()
+        .filter(|g| hits.iter().any(|h| h.group.key == g.key))
+        .count();
+    let kpis = vec![
+        kpi("Matches", hits.len() as i64, "count"),
+        kpi("Users flagged", users.len() as i64, "count"),
+        kpi("Groups triggered", groups_hit as i64, "count"),
+        kpi("Highest risk score", top_score, "count"),
+    ];
+
+    // Trend.
+    let mut buckets: std::collections::BTreeMap<DateTime<Utc>, i64> = Default::default();
+    for h in &hits {
+        let t = if day {
+            h.ts.date_naive().and_hms_opt(0, 0, 0)
+        } else {
+            h.ts.date_naive().and_hms_opt(h.ts.hour(), 0, 0)
+        };
+        if let Some(t) = t {
+            *buckets.entry(t.and_utc()).or_default() += 1;
+        }
+    }
+    let mut trend = section("Matches over time", vec![], vec![]);
+    trend.chart = Some(Chart {
+        unit: "count",
+        labels: buckets.keys().map(|t| t.format(fmt).to_string()).collect(),
+        datasets: vec![Dataset {
+            name: "Matches".into(),
+            values: buckets.values().map(|v| *v as f64).collect(),
+        }],
+    });
+    if hits.is_empty() {
+        trend.note = Some("No searches matched the safeguarding keyword groups in this period. Searches are only visible for HTTP or HTTPS with SSL/TLS inspection.".into());
+    }
+
+    let rows = GROUPS
+        .iter()
+        .map(|g| {
+            let mine: Vec<&Hit> = hits.iter().filter(|h| h.group.key == g.key).collect();
+            let mut u: Vec<&str> = mine.iter().map(|h| h.user.as_str()).collect();
+            u.sort_unstable();
+            u.dedup();
+            vec![
+                json!(g.name),
+                json!(g.severity),
+                json!(mine.len()),
+                json!(u.len()),
+            ]
+        })
+        .collect();
+    let by_group = section(
+        "Matches by group",
+        vec![
+            col("Group", "text"),
+            col("Severity", "text"),
+            col("Matches", "count"),
+            col("Users", "count"),
+        ],
+        rows,
+    );
+
+    let mut ranked: Vec<(&&str, &UserAgg)> = users.iter().collect();
+    ranked.sort_by(|a, b| scores[*b.0].cmp(&scores[*a.0]).then(a.0.cmp(b.0)));
+    let rows = ranked
+        .into_iter()
+        .take(top.max(5) as usize)
+        .map(|(u, (n, gs, last))| {
+            vec![
+                json!(u),
+                json!(scores[*u]),
+                json!(n),
+                json!(gs.join(", ")),
+                json!(ts_label(*last)),
+            ]
+        })
+        .collect();
+    let by_user = section(
+        "Users by risk score",
+        vec![
+            col("User", "text"),
+            col("Risk score", "count"),
+            col("Matches", "count"),
+            col("Groups", "text"),
+            col("Last match (UTC)", "text"),
+        ],
+        rows,
+    );
+
+    let rows = hits
+        .iter()
+        .take(top.max(25) as usize)
+        .map(|h| {
+            vec![
+                json!(ts_label(h.ts)),
+                json!(h.user),
+                json!(format!("{}: {}", h.engine, h.term)),
+                json!(h.group.name),
+                json!(if h.blocked { "blocked" } else { "allowed" }),
+            ]
+        })
+        .collect();
+    let recent = section(
+        "Matched searches",
+        vec![
+            col("Time (UTC)", "text"),
+            col("User", "text"),
+            col("Search", "text"),
+            col("Group", "text"),
+            col("Result", "text"),
+        ],
+        rows,
+    );
+    Ok(Summary {
+        report_type: "safeguarding".into(),
+        title: "Safeguarding".into(),
+        tenant: tenant_name.to_string(),
+        from,
+        to,
+        generated: Utc::now(),
+        granularity: gran,
+        user,
+        kpis,
+        sections: vec![trend, by_group, by_user, recent],
+    })
 }
 
 /// GET /api/v1/safeguarding/groups
@@ -511,6 +773,7 @@ pub async fn set_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     fn on() -> Rules {
         Rules {
@@ -541,6 +804,22 @@ mod tests {
         assert!(matches(g, &r, "build a bomb").is_some());
         r.enabled = false;
         assert!(matches(g, &r, "build a bomb").is_none());
+    }
+
+    #[test]
+    fn risk_score_rewards_severity_nights_repeats_and_spread() {
+        let day1 = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
+        let night1 = Utc.with_ymd_and_hms(2026, 12, 1, 23, 0, 0).unwrap();
+        let day2 = Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap();
+        assert_eq!(risk_score(&[]), 0);
+        assert_eq!(risk_score(&[(day1, "low", "bypass")]), 1);
+        assert_eq!(risk_score(&[(day1, "high", "weapons")]), 10);
+        assert_eq!(risk_score(&[(night1, "high", "weapons")]), 15);
+        // two days (+5) and two groups (+3): 10 + 4 + 8
+        assert_eq!(
+            risk_score(&[(day1, "high", "weapons"), (day2, "medium", "adult")]),
+            22
+        );
     }
 
     #[test]
@@ -595,5 +874,20 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].get::<_, String>(0), "weapons");
         assert_eq!(rows[0].get::<_, i64>(1), 1);
+
+        let sum = build_summary(
+            &c,
+            t,
+            "Safeguard test",
+            now - Duration::hours(1),
+            now + Duration::hours(1),
+            None,
+            10,
+        )
+        .await
+        .expect("summary");
+        assert_eq!(sum.kpis[0].value, 1.0);
+        assert_eq!(sum.sections[2].rows[0][0], json!("alice"));
+        assert_eq!(sum.sections[2].rows.len(), 1);
     }
 }

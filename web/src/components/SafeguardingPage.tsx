@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, CardHeader, Empty } from "./ui";
 
 interface Group { key: string; name: string; severity: string; hits: number; users: number }
-interface UserRow { user: string; hits: number; groups: string[] }
+interface UserRow { user: string; hits: number; groups: string[]; score: number }
+interface Profile { user: string; days: number; score: number; total: number; daily: { day: string; count: number }[]; groups: { group: string; count: number }[]; hits: { ts: string; term: string; group_name: string; blocked: boolean }[] }
 interface Hit { ts: string; user: string; engine: string; term: string; blocked: boolean; group: string; group_name: string; severity: string; matched: string }
 interface Report { days: number; total: number; groups: Group[]; users: UserRow[]; hits: Hit[] }
 interface GroupCfg { key: string; name: string; severity: string; enabled: boolean; builtin_terms: number }
@@ -26,6 +27,7 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
   const [rep, setRep] = useState<Report | null>(null);
   const [cfg, setCfg] = useState<{ groups: GroupCfg[]; terms: Term[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [form, setForm] = useState({ group: "self_harm", term: "", exclude: false });
   const tq = tenant ? `&tenant=${encodeURIComponent(tenant)}` : "";
 
@@ -38,6 +40,10 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
   useEffect(() => { void loadReport(); }, [loadReport]);
   useEffect(() => { void loadCfg(); }, [loadCfg]);
 
+  const openProfile = async (user: string) => {
+    setError(null);
+    try { setProfile(await json<Profile>(`/api/v1/safeguarding/user?user=${encodeURIComponent(user)}&days=30${tq}`)); } catch (err) { setError((err as Error).message); }
+  };
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await fn(); await Promise.all([loadCfg(), loadReport()]); } catch (err) { setError((err as Error).message); }
@@ -76,12 +82,12 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
-          <CardHeader title="Users by hits" />
+          <CardHeader title="Users by risk score" hint="Severity-weighted, night searches count more, repeats over several days and several groups raise it." />
           <div className="px-4 pb-4 text-xs text-slate-300">
             {rep && rep.users.length ? (
               <table className="w-full"><tbody>
                 {rep.users.map((u) => (
-                  <tr key={u.user} className="border-t border-white/5"><td className="py-1">{u.user}</td><td className="text-right tabular-nums">{u.hits}</td><td className="pl-2 text-slate-400">{u.groups.join(", ")}</td></tr>
+                  <tr key={u.user} className="border-t border-white/5"><td className="py-1"><button type="button" className="text-sky-300 hover:underline" onClick={() => void openProfile(u.user)}>{u.user}</button></td><td className="text-right tabular-nums" title="Risk score">{u.score}</td><td className="pl-2 text-right tabular-nums text-slate-400" title="Matches">{u.hits}</td><td className="pl-2 text-slate-400">{u.groups.join(", ")}</td></tr>
                 ))}
               </tbody></table>
             ) : <Empty title="No matches in this period." />}
@@ -107,6 +113,24 @@ export function SafeguardingPage({ tenant }: { tenant: string }) {
           </Card>
         </div>
       </div>
+
+      {profile ? (
+        <Card>
+          <CardHeader title={`Profile: ${profile.user}`} hint={`Last ${profile.days} days: risk score ${profile.score}, ${profile.total} matches.`} />
+          <div className="space-y-3 px-4 pb-4 text-xs text-slate-300">
+            <div className="flex h-16 items-end gap-1" aria-label="Matches per day">
+              {profile.daily.map((d) => (
+                <div key={d.day} title={`${d.day}: ${d.count}`} className="w-3 rounded-t bg-sky-400/70" style={{ height: `${Math.max(8, (d.count / Math.max(...profile.daily.map((x) => x.count))) * 100)}%` }} />
+              ))}
+            </div>
+            <p>{profile.groups.map((g) => `${g.group} (${g.count})`).join(", ") || "No matches."}</p>
+            <ul className="max-h-48 overflow-auto">
+              {profile.hits.map((h, i) => <li key={i} className="border-t border-white/5 py-1">{new Date(h.ts).toLocaleString()} - {h.term} <Badge tone="slate">{h.group_name}</Badge></li>)}
+            </ul>
+            <Button size="sm" onClick={() => setProfile(null)}>Close</Button>
+          </div>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader title="Keyword library" hint="Built-in lists can be switched off per group. Add your own terms, or exclusions that cancel a match (group * applies to all)." />

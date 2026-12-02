@@ -189,7 +189,7 @@ def main():
     # ---- summary reports (rollup based, concise)
     for rt in ("executive", "online_productivity", "user", "websites_allowed_blocked", "activity_timeline",
                "firewall_policy", "security_threat", "network_bandwidth", "vpn_connections", "subnet",
-               "internet_searches", "youtube_videos"):
+               "internet_searches", "youtube_videos", "safeguarding"):
         st, body = admin.call("GET", f"/api/v1/reports/summary?type={rt}&from=24h")
         check(f"summary {rt} builds", st == 200 and body.get("kpis") is not None and len(body.get("sections", [])) >= 1, f"{st} {str(body)[:120]}")
     st, ex = admin.call("GET", "/api/v1/reports/summary?type=executive&from=1h")
@@ -354,6 +354,9 @@ def main():
     check("safeguarding term listed", st == 200 and len(mine) == 1, f"{st}")
     for t in mine:
         admin.call("DELETE", f"/api/v1/safeguarding/terms?id={t['id']}")
+    check("safeguarding user profile needs a user", admin.call("GET", "/api/v1/safeguarding/user")[0] == 400)
+    st, up = admin.call("GET", "/api/v1/safeguarding/user?user=nobody&days=30")
+    check("safeguarding user profile answers", st == 200 and up.get("score") == 0 and up.get("total") == 0, f"{st}")
 
     # ---- traffic categories (v1.12)
     st, tc = admin.call("GET", "/api/v1/traffic/categories?hours=24")

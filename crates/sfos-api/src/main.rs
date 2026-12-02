@@ -285,6 +285,7 @@ async fn main() -> Result<()> {
                 .delete(watch::delete_watch),
         )
         .route("/api/v1/safeguarding", get(safeguard::report))
+        .route("/api/v1/safeguarding/user", get(safeguard::user_profile))
         .route("/api/v1/safeguarding/groups", get(safeguard::list_groups))
         .route(
             "/api/v1/safeguarding/groups/{key}",

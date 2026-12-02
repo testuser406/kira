@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::api::ApiError;
 
-pub const TYPES: [&str; 13] = [
+pub const TYPES: [&str; 14] = [
+    "safeguarding",
     "internet_searches",
     "youtube_videos",
     "executive",
@@ -246,7 +247,7 @@ impl Ctx<'_> {
     }
 }
 
-fn col(name: &str, unit: &'static str) -> Column {
+pub(crate) fn col(name: &str, unit: &'static str) -> Column {
     Column {
         name: name.to_string(),
         unit,
@@ -277,7 +278,7 @@ fn pct(part: i64, total: i64) -> f64 {
     }
 }
 
-fn section(title: &str, columns: Vec<Column>, rows: Vec<Vec<Value>>) -> Section {
+pub(crate) fn section(title: &str, columns: Vec<Column>, rows: Vec<Vec<Value>>) -> Section {
     Section {
         title: title.to_string(),
         columns,
@@ -372,7 +373,7 @@ async fn class_split(ctx: &Ctx<'_>, dim: &str, scoped: bool) -> Result<Section, 
     ))
 }
 
-fn kpi(label: &str, value: i64, unit: &'static str) -> Kpi {
+pub(crate) fn kpi(label: &str, value: i64, unit: &'static str) -> Kpi {
     Kpi {
         label: label.to_string(),
         value: value as f64,
@@ -401,6 +402,18 @@ async fn build_one(
     top: i64,
 ) -> Result<Summary, ApiError> {
     let user = user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    if report_type == "safeguarding" {
+        return crate::safeguard::build_summary(
+            client,
+            tenant,
+            tenant_name,
+            from,
+            to,
+            user,
+            top.clamp(5, 100),
+        )
+        .await;
+    }
     if report_type == "internet_searches" || report_type == "youtube_videos" {
         return build_web(
             client,
@@ -848,7 +861,7 @@ async fn build_one(
     })
 }
 
-fn ts_label(t: DateTime<Utc>) -> String {
+pub(crate) fn ts_label(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%d %H:%M").to_string()
 }
 

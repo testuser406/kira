@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.16.0]
+
+### Added
+- Safeguarding risk score per user (severity-weighted matches, 1.5x for searches 22:00-05:59 UTC, +5 per extra active day,
+  +3 per extra group); users are ranked by score on the Safeguarding page and in the report.
+- Per-user safeguarding profile (`GET /api/v1/safeguarding/user`, daily chart, groups, matches; hidden while names are masked).
+- "Safeguarding" is now a summary report (KPIs, trend, matches by group, users by risk score, matched searches) in
+  screen, CSV, XLSX, PDF, scheduled (send to the safeguarding lead), share-link and custom reports.
+
 ## [1.15.0]
 
 ### Added
