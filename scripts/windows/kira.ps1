@@ -11,9 +11,10 @@
    .\scripts\windows\kira.ps1 update      [-Check] [-Force]   download and install the latest release (backs up first; -Check only looks)
    .\scripts\windows\kira.ps1 firewall   open 8080 and 5514 on Domain/Private profiles (run as Administrator)
    .\scripts\windows\kira.ps1 autostart  start Kira when this user logs on
+   .\scripts\windows\kira.ps1 service    run Kira at boot as SYSTEM (admin shell; -Remove to undo)
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'update')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force)
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove)
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -491,5 +492,20 @@ switch ($Command) {
         $action = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" start"
         schtasks /Create /F /SC ONLOGON /RL LIMITED /TN 'Kira' /TR $action | Out-Host
         Write-Host "Kira will start when $env:USERNAME logs on. Remove with: schtasks /Delete /TN Kira /F"
+    }
+    'service' {
+        # Boot-time start without anyone logged in: a scheduled task running as SYSTEM (no extra tools needed).
+        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if (-not $admin) { throw 'Run this from an elevated (Administrator) PowerShell.' }
+        if ($Remove) {
+            schtasks /Delete /F /TN 'KiraService' | Out-Host
+            Write-Host 'Kira boot service removed.'
+        } else {
+            $script = Join-Path $PSScriptRoot 'kira.ps1'
+            $action = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" start"
+            schtasks /Create /F /SC ONSTART /RU SYSTEM /RL HIGHEST /TN 'KiraService' /TR $action | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'schtasks could not create the boot task.' }
+            Write-Host 'Kira will start at boot as SYSTEM, before anyone logs on. Remove with: kira.ps1 service -Remove'
+        }
     }
 }

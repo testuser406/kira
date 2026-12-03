@@ -1120,9 +1120,95 @@ async fn build_web(
     })
 }
 
+type CacheKey = (Uuid, String, i64, i64, Option<String>, i64, String);
+
+struct CacheEntry {
+    at: std::time::Instant,
+    ttl: std::time::Duration,
+    summary: Summary,
+}
+
+const CACHE_MAX: usize = 64;
+
+fn report_cache() -> &'static std::sync::Mutex<std::collections::HashMap<CacheKey, CacheEntry>> {
+    static C: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<CacheKey, CacheEntry>>,
+    > = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Report cache: finished periods (ending over an hour ago) are kept 10 minutes, recent ones 60 seconds,
+/// so repeated opens, exports and scheduled runs of the same report do not re-run the heavy queries.
+fn cache_ttl(to: DateTime<Utc>) -> std::time::Duration {
+    if Utc::now() - to > Duration::hours(1) {
+        std::time::Duration::from_secs(600)
+    } else {
+        std::time::Duration::from_secs(60)
+    }
+}
+
 /// Like `build`, with department/group/office filters (applied by the department and safeguarding reports).
 #[allow(clippy::too_many_arguments)]
 pub async fn build_with(
+    client: &tokio_postgres::Client,
+    tenant: Uuid,
+    tenant_name: &str,
+    report_type: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    user: Option<String>,
+    top: i64,
+    filter: &crate::directory::Filter,
+) -> Result<Summary, ApiError> {
+    let key: CacheKey = (
+        tenant,
+        report_type.to_string(),
+        from.timestamp(),
+        to.timestamp(),
+        user.clone(),
+        top,
+        format!("{filter:?}"),
+    );
+    if let Ok(c) = report_cache().lock() {
+        if let Some(e) = c.get(&key) {
+            if e.at.elapsed() < e.ttl {
+                return Ok(e.summary.clone());
+            }
+        }
+    }
+    let s = build_with_uncached(
+        client,
+        tenant,
+        tenant_name,
+        report_type,
+        from,
+        to,
+        user,
+        top,
+        filter,
+    )
+    .await?;
+    if let Ok(mut c) = report_cache().lock() {
+        c.retain(|_, e| e.at.elapsed() < e.ttl);
+        if c.len() >= CACHE_MAX {
+            if let Some(oldest) = c.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone()) {
+                c.remove(&oldest);
+            }
+        }
+        c.insert(
+            key,
+            CacheEntry {
+                at: std::time::Instant::now(),
+                ttl: cache_ttl(to),
+                summary: s.clone(),
+            },
+        );
+    }
+    Ok(s)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn build_with_uncached(
     client: &tokio_postgres::Client,
     tenant: Uuid,
     tenant_name: &str,

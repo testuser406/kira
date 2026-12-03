@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.22.0]
+
+### Added
+- Report cache: identical report requests (same tenant, type, period, user, filters) reuse the result for 10 minutes
+  (finished periods) or 60 seconds (recent), so repeated opens, exports and schedules no longer re-run the heavy queries.
+- `kira.ps1 service` (Administrator): starts Kira at boot as SYSTEM without anyone logged on (scheduled task `KiraService`);
+  `-Remove` undoes it. Not yet verified on a live Windows host beyond the CI parse check.
+
 ## [1.21.0]
 
 ### Added
