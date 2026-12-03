@@ -388,6 +388,11 @@ def main():
     check("reports role user created", st in (201, 400), f"{st}")
     check("bad role refused", admin.call("POST", "/api/v1/users", {"username": "e2e-badrole", "password": "e2e-pass-123456", "role": "root"})[0] == 400)
 
+    # ---- e-mail/chat usage (v1.26)
+    st, col = admin.call("GET", "/api/v1/collab")
+    check("collab listing works", st == 200 and isinstance(col.get("providers"), list) and len(col["providers"]) == 2, f"{st} {col}")
+    check("collab sync refused when nothing configured", admin.call("POST", "/api/v1/collab/sync")[0] == 400)
+
     # ---- Wi-Fi IP map + device sorting (v1.19)
     check("ip map needs ip column", admin.call("POST", "/api/v1/ip-users/import", raw="a,b\n1,2\n", ctype="text/csv")[0] == 400)
     st, im = admin.call("POST", "/api/v1/ip-users/import", raw="ip,username\n10.77.0.5,E2E\\wifi.one\n10.77.0.6,wifi.two\nbogus,x\n", ctype="text/csv")

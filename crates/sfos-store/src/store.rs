@@ -166,6 +166,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0041_share_private.sql"),
     ),
     ("0042_roles", include_str!("../migrations/0042_roles.sql")),
+    ("0043_collab", include_str!("../migrations/0043_collab.sql")),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).

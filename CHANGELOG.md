@@ -6,6 +6,17 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.26.0]
+
+### Added
+- E-mail & Chat page: daily e-mail sent/received, Teams chat messages and meetings per user, from the Microsoft 365
+  usage reports (Graph, `Reports.Read.All` on the existing `ENTRA_*` app) and Gmail counts from the Google Workspace
+  Reports API (`admin.reports.usage.readonly` delegated to the existing `GOOGLE_*` service account).
+  Counts only, never message content. Syncs every `COLLAB_SYNC_MINUTES` (default 360, 0 = off) or with Sync now;
+  hidden while user names are masked; not available to the safeguarding/reports roles.
+- Limits: Google has no per-user chat report, so Google is e-mail only. Reports lag 2-3 days. Parsing and storage are
+  tested; the live Graph/Google calls have not been tried against real tenants.
+
 ## [1.25.0]
 
 ### Added

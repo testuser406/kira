@@ -15,6 +15,7 @@ const ReportsPage = lazy(() => import("./components/ReportsPage").then((m) => ({
 const DestinationsPage = lazy(() => import("./components/DestinationsPage").then((m) => ({ default: m.DestinationsPage })));
 const FirewallsPage = lazy(() => import("./components/FirewallsPage").then((m) => ({ default: m.FirewallsPage })));
 const SafeguardingPage = lazy(() => import("./components/SafeguardingPage").then((m) => ({ default: m.SafeguardingPage })));
+const CollabPage = lazy(() => import("./components/CollabPage").then((m) => ({ default: m.CollabPage })));
 const DirectoryPage = lazy(() => import("./components/DirectoryPage").then((m) => ({ default: m.DirectoryPage })));
 const UrlsPage = lazy(() => import("./components/UrlsPage").then((m) => ({ default: m.UrlsPage })));
 const WatchPage = lazy(() => import("./components/WatchPage").then((m) => ({ default: m.WatchPage })));
@@ -219,6 +220,7 @@ export default function App() {
       case "reports": return <Suspense fallback={null}><ReportsPage tenant={tenant} /></Suspense>;
       case "firewalls": return <Suspense fallback={null}><FirewallsPage /></Suspense>;
       case "safeguarding": return <Suspense fallback={null}><SafeguardingPage tenant={tenant} /></Suspense>;
+      case "collab": return <Suspense fallback={null}><CollabPage /></Suspense>;
       case "directory": return <Suspense fallback={null}><DirectoryPage /></Suspense>;
       case "urls": {
         const qs = new URLSearchParams(window.location.hash.split("?")[1] ?? "");

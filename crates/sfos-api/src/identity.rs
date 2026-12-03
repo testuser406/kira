@@ -339,11 +339,29 @@ pub fn build_jwt(
     key_der: &[u8],
     now: i64,
 ) -> Result<String, String> {
+    build_jwt_scoped(
+        client_email,
+        admin_email,
+        token_uri,
+        key_der,
+        now,
+        "https://www.googleapis.com/auth/admin.directory.user.readonly https://www.googleapis.com/auth/admin.directory.group.readonly",
+    )
+}
+
+pub fn build_jwt_scoped(
+    client_email: &str,
+    admin_email: &str,
+    token_uri: &str,
+    key_der: &[u8],
+    now: i64,
+    scope: &str,
+) -> Result<String, String> {
     let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT"}"#);
     let claims = serde_json::json!({
         "iss": client_email,
         "sub": admin_email,
-        "scope": "https://www.googleapis.com/auth/admin.directory.user.readonly https://www.googleapis.com/auth/admin.directory.group.readonly",
+        "scope": scope,
         "aud": token_uri,
         "iat": now,
         "exp": now + 3600,
@@ -477,6 +495,89 @@ pub async fn fetch_google(cfg: &GoogleConfig) -> Result<Vec<DirUser>, String> {
         u.groups.dedup();
     }
     Ok(out)
+}
+
+/// Graph access token (client credentials) for the configured Entra app.
+pub async fn entra_token(http: &reqwest::Client, cfg: &EntraConfig) -> Result<String, String> {
+    let tok: Value = http
+        .post(format!(
+            "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
+            cfg.tenant
+        ))
+        .form(&[
+            ("client_id", cfg.client_id.as_str()),
+            ("client_secret", cfg.client_secret.as_str()),
+            ("scope", "https://graph.microsoft.com/.default"),
+            ("grant_type", "client_credentials"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("token request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("token response: {e}"))?;
+    tok.get("access_token")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "no access token: {}",
+                tok.get("error_description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("check tenant id, client id and secret")
+            )
+        })
+}
+
+/// Google access token for the service account impersonating the admin, for the given OAuth scope.
+pub async fn google_token(
+    http: &reqwest::Client,
+    cfg: &GoogleConfig,
+    scope: &str,
+) -> Result<String, String> {
+    let raw = std::fs::read_to_string(&cfg.key_file)
+        .map_err(|e| format!("cannot read GOOGLE_SA_KEY_FILE: {e}"))?;
+    let key: Value = serde_json::from_str(&raw).map_err(|e| format!("bad key file: {e}"))?;
+    let token_uri = {
+        let t = text(&key, "token_uri");
+        if t.is_empty() {
+            "https://oauth2.googleapis.com/token".to_string()
+        } else {
+            t
+        }
+    };
+    let der = pem_to_der(&text(&key, "private_key"))?;
+    let jwt = build_jwt_scoped(
+        &text(&key, "client_email"),
+        &cfg.admin_email,
+        &token_uri,
+        &der,
+        chrono::Utc::now().timestamp(),
+        scope,
+    )?;
+    let tok: Value = http
+        .post(&token_uri)
+        .form(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+            ("assertion", jwt.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("token request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("token response: {e}"))?;
+    tok.get("access_token")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "no access token: {}",
+                tok.get("error_description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("check the service account and domain-wide delegation")
+            )
+        })
 }
 
 #[cfg(test)]
