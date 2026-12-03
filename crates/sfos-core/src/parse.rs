@@ -36,7 +36,10 @@ pub fn parse_with_options(
     default_offset_minutes: i32,
     keep_extended_attributes: bool,
 ) -> Result<Event, ParseError> {
-    let payload = strip_syslog_header(line);
+    let converted = crate::vendors::to_kv(line);
+    let payload = converted
+        .as_deref()
+        .unwrap_or_else(|| strip_syslog_header(line));
     if payload.trim().is_empty() {
         return Err(ParseError::Empty);
     }

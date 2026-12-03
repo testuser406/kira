@@ -6,6 +6,13 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.25.0]
+
+### Added
+- More firewall vendors: Palo Alto (TRAFFIC and THREAT/URL CSV logs), pfSense/OPNsense (`filterlog`, IPv4/IPv6) and
+  Cisco ASA/FTD (connection built/teardown and deny messages) are converted to the common schema, so every report works.
+  Verified with sample lines only. Timestamps without a zone use the collector's default offset.
+
 ## [1.24.0]
 
 ### Added

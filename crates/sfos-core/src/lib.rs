@@ -11,6 +11,7 @@ pub mod classify;
 pub mod fortinet;
 pub mod model;
 pub mod parse;
+pub mod vendors;
 pub mod webextract;
 
 pub use model::{Action, CategoryGroup, Event};
