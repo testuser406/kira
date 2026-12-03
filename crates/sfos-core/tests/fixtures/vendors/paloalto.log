@@ -1,0 +1,6 @@
+# expect: group=firewall;action=allowed;src=10.0.0.5;dst=198.51.100.10;dport=443;user=corp\ali;sent=1200;recv=34000;proto=TCP;ts=2026-10-03T10:45:28+00:00
+<14>Oct  3 10:45:30 PA-3220 1,2026/10/03 10:45:29,007200001056,TRAFFIC,end,2561,2026/10/03 10:45:28,10.0.0.5,198.51.100.10,0.0.0.0,0.0.0.0,LAN-out,corp\ali,,ssl,vsys1,trust,untrust,eth1/1,eth1/2,fwd,2026/10/03 10:45:28,12345,1,51234,443,0,0,0x19,tcp,allow,35200,1200,34000,40,2026/10/03 10:45:00
+# expect: group=firewall;action=blocked;src=198.51.100.7;dst=10.0.0.9;dport=22;proto=TCP
+<14>Oct  3 10:45:30 PA-3220 1,2026/10/03 10:45:29,007200001056,TRAFFIC,drop,2561,2026/10/03 10:45:28,198.51.100.7,10.0.0.9,0.0.0.0,0.0.0.0,"Deny, inbound",,,not-applicable,vsys1,untrust,trust,eth1/2,,fwd,2026/10/03 10:45:28,0,1,40000,22,0,0,0x0,tcp,deny,60,60,0,1,2026/10/03 10:45:28
+# expect: group=web;action=blocked;src=10.0.0.5;dport=80;domain=bad.example
+1,2026/10/03 10:45:29,007200001056,THREAT,url,2561,2026/10/03 10:45:28,10.0.0.5,198.51.100.20,0.0.0.0,0.0.0.0,Web,,,web-browsing,vsys1,trust,untrust,eth1/1,eth1/2,fwd,2026/10/03 10:45:28,12345,1,51234,80,0,0,0x19,tcp,block-url,"bad.example/a,b?y=1",Gambling(9),gambling,informational

@@ -6,6 +6,19 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.27.0]
+
+### Added
+- `scripts/compare-fastvue.py`: compares Kira and Fastvue CSV exports (users, sites, safeguarding) with a 2% threshold;
+  see `docs/fastvue-validation.md`. The side-by-side run itself has not been done yet.
+- Vendor log fixture bank (FortiGate, Palo Alto, pfSense/OPNsense, Cisco ASA) checked in CI. The lines are synthetic,
+  not captures from real devices.
+
+### Fixed
+- Palo Alto and other converted logs lost the backslash in `DOMAIN\user` names.
+- pfSense/OPNsense logs in RFC 5424 format and Cisco ASA logs with RFC 5424 timestamps were rejected.
+- Cisco ASA deny messages with an identity-firewall `(DOMAIN\user)` suffix now keep the user and the port.
+
 ## [1.26.0]
 
 ### Added

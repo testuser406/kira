@@ -18,7 +18,8 @@ impl Kv {
         self.0.push(' ');
         self.0.push_str(k);
         self.0.push_str("=\"");
-        self.0.push_str(&v.replace('"', "'"));
+        // The parser treats `\` as an escape inside quotes, so `DOMAIN\user` must be doubled.
+        self.0.push_str(&v.replace('\\', "\\\\").replace('"', "'"));
         self.0.push('"');
     }
 }
@@ -44,6 +45,27 @@ fn month(m: &str) -> Option<u32> {
     .iter()
     .position(|x| m.to_ascii_lowercase().starts_with(x))?;
     Some(i as u32 + 1)
+}
+
+/// RFC 5424 / ISO 8601 header time, e.g. `<134>1 2026-10-03T15:45:28+05:00 host ...`.
+fn iso_time(header: &str) -> Option<&str> {
+    header
+        .split_whitespace()
+        .take(3)
+        .map(|w| w.rsplit('>').next().unwrap_or(w).trim_end_matches(':'))
+        .find(|w| w.len() >= 19 && w.as_bytes()[4] == b'-' && w.as_bytes()[10] == b'T')
+}
+
+/// Adds the event time from a syslog header (ISO 8601 or BSD style).
+fn put_time(kv: &mut Kv, header: &str) -> Option<()> {
+    if let Some(t) = iso_time(header) {
+        kv.put("timestamp", t);
+    } else {
+        let (date, time) = bsd_time(header)?;
+        kv.put("date", &date);
+        kv.put("time", &time);
+    }
+    Some(())
 }
 
 /// `Oct  3 15:45:28` (BSD, no year) or `Oct 03 2026 15:45:28` anywhere in the header.
@@ -179,14 +201,19 @@ fn palo_alto(l: &str) -> Option<String> {
 fn pfsense(l: &str) -> Option<String> {
     let idx = l.find("filterlog")?;
     let (header, rest) = l.split_at(idx);
-    let body = rest.split_once(':')?.1.trim();
+    let tail = &rest["filterlog".len()..];
+    // BSD: `filterlog[123]: csv`. RFC 5424: `filterlog 123 - - csv` or `... - [meta ..] csv`.
+    // The CSV itself has no spaces, and IPv6 addresses contain colons.
+    let body = if tail.starts_with(' ') {
+        tail.split_whitespace().last()?
+    } else {
+        tail.split_once(':')?.1.trim()
+    };
     let f = csv(body);
     let g = |i: usize| f.get(i).map(|s| s.trim()).unwrap_or("");
-    let (date, time) = bsd_time(header)?;
     let mut kv = Kv::new();
     kv.put("device_name", "pfsense");
-    kv.put("date", &date);
-    kv.put("time", &time);
+    put_time(&mut kv, header)?;
     kv.put("log_type", "Firewall");
     kv.put("log_component", "Firewall Rule");
     let state = if blocked(g(6)) { "Denied" } else { "Allowed" };
@@ -219,11 +246,9 @@ fn cisco_asa(l: &str) -> Option<String> {
     let code = rest.split(':').next()?; // %ASA-6-302013
     let id: &str = code.rsplit('-').next()?;
     let msg = rest.split_once(": ")?.1;
-    let (date, time) = bsd_time(header).or_else(|| bsd_time(msg))?;
     let mut kv = Kv::new();
     kv.put("device_name", "cisco-asa");
-    kv.put("date", &date);
-    kv.put("time", &time);
+    put_time(&mut kv, header).or_else(|| put_time(&mut kv, msg))?;
     kv.put("log_id", id);
     kv.put("log_type", "Firewall");
     kv.put("log_component", "Firewall Rule");
@@ -231,7 +256,9 @@ fn cisco_asa(l: &str) -> Option<String> {
     let endpoint = |s: &str| -> Option<(String, String, String)> {
         let s = s.trim().trim_end_matches([',', ')']);
         let (zone, addr) = s.split_once(':')?;
-        let (ip, port) = addr.split(' ').next()?.rsplit_once('/')?;
+        // Identity firewall appends `(DOMAIN\user)` directly to the address.
+        let addr = addr.split([' ', '(']).next()?;
+        let (ip, port) = addr.rsplit_once('/')?;
         Some((zone.to_string(), ip.to_string(), port.to_string()))
     };
     let after = |m: &str, key: &str| -> Option<String> {
@@ -269,7 +296,11 @@ fn cisco_asa(l: &str) -> Option<String> {
         "106023" => {
             // Deny tcp src outside:1.2.3.4/5555 dst inside:10.0.0.5/80 by access-group "x"
             let proto = msg.split_whitespace().nth(1)?;
-            let s = endpoint(&after(msg, " src ")?)?;
+            let src = after(msg, " src ")?;
+            if let Some((_, user)) = src.split_once('(') {
+                kv.put("user_name", user.trim_end_matches(')'));
+            }
+            let s = endpoint(&src)?;
             let d = endpoint(&after(msg, " dst ")?)?;
             kv.put("src_ip", &s.1);
             kv.put("src_port", &s.2);

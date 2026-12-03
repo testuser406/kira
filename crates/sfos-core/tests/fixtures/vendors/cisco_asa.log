@@ -1,0 +1,12 @@
+# expect: group=firewall;action=allowed;src=10.0.0.5;dst=198.51.100.10;dport=443;proto=TCP
+<166>Oct 03 2026 10:45:28 asa : %ASA-6-302013: Built outbound TCP connection 99 for outside:198.51.100.10/443 (198.51.100.10/443) to inside:10.0.0.5/50000 (203.0.113.1/50000)
+# expect: group=firewall;action=allowed;src=10.0.0.5;dst=198.51.100.10;dport=443;sent=5000;proto=TCP
+<166>Oct 03 2026 10:45:40 asa : %ASA-6-302014: Teardown TCP connection 99 for outside:198.51.100.10/443 to inside:10.0.0.5/50000 duration 0:00:12 bytes 5000 TCP FINs
+# expect: group=firewall;action=blocked;src=198.51.100.7;dst=10.0.0.9;dport=80;proto=TCP
+<164>Oct 03 2026 10:45:28 asa : %ASA-4-106023: Deny tcp src outside:198.51.100.7/5555 dst inside:10.0.0.9/80 by access-group "OUT" [0x0, 0x0]
+# identity firewall adds (DOMAIN\user) after the address
+# expect: group=firewall;action=blocked;src=10.0.0.5;dst=198.51.100.10;dport=80;user=LOCAL\ali;proto=TCP
+<164>Oct 03 2026 10:45:28 asa : %ASA-4-106023: Deny tcp src inside:10.0.0.5/5555(LOCAL\ali) dst outside:198.51.100.10/80 by access-group "IN" [0x0, 0x0]
+# `logging timestamp rfc5424`
+# expect: group=firewall;action=blocked;src=198.51.100.7;dst=10.0.0.9;dport=80;ts=2026-10-03T10:45:28+00:00
+<164>2026-10-03T10:45:28Z asa : %ASA-4-106023: Deny tcp src outside:198.51.100.7/5555 dst inside:10.0.0.9/80 by access-group "OUT" [0x0, 0x0]
