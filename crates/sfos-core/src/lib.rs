@@ -8,6 +8,7 @@
 //! normalized schema does not model explicitly.
 
 pub mod classify;
+pub mod fortinet;
 pub mod model;
 pub mod parse;
 pub mod webextract;

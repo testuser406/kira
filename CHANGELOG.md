@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.24.0]
+
+### Added
+- FortiGate support (first extra vendor): FortiOS syslog (traffic, web filter, application control, IPS, antivirus,
+  VPN, user/auth and system events) is mapped onto the existing schema, so all reports, search, safeguarding,
+  risk scores and dashboards work for it unchanged. Sophos parsing is untouched.
+  Verified with sample lines only (no live FortiGate); unmapped FortiOS fields are kept in the event attributes.
+
 ## [1.23.0]
 
 ### Added

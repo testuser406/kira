@@ -40,7 +40,8 @@ pub fn parse_with_options(
     if payload.trim().is_empty() {
         return Err(ParseError::Empty);
     }
-    let fields = split_fields(payload);
+    let mut fields = split_fields(payload);
+    crate::fortinet::adapt(&mut fields);
     if fields.is_empty() {
         return Err(ParseError::NoFields);
     }
