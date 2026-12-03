@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Button, Card, Input } from "./ui";
 
-type Me = { username: string; role: "admin" | "viewer"; auth_disabled?: boolean };
+type Me = { username: string; role: "admin" | "viewer" | "safeguarding" | "reports"; auth_disabled?: boolean };
 type UserRow = { id: string; username: string; role: string; disabled: boolean; last_login_at: string | null };
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -20,6 +20,10 @@ function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<{ oidc: boolean; label?: string }>({ oidc: false });
+  useEffect(() => {
+    call<{ oidc: boolean; label?: string }>("GET", "/auth/config").then(setSso).catch(() => setSso({ oidc: false }));
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,6 +58,11 @@ function Login({ onDone }: { onDone: () => void }) {
         <Button type="submit" className="w-full" disabled={busy || !username || !password}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>
+        {sso.oidc && (
+          <a href="/api/v1/auth/oidc/login" className="block w-full rounded-lg border border-white/10 px-3 py-2 text-center text-sm text-slate-200 hover:bg-white/5">
+            {sso.label ?? "Sign in with SSO"}
+          </a>
+        )}
       </form>
     </div>
   );
@@ -157,6 +166,8 @@ function Account({ me, onClose, onSignedOut }: { me: Me; onClose: () => void; on
                     className="rounded-lg border border-white/10 bg-[#070b14] px-2 py-1.5 text-xs text-slate-200"
                   >
                     <option value="viewer">viewer (read-only)</option>
+                    <option value="safeguarding">safeguarding lead (Safeguarding, URLs, Search, Reports)</option>
+                    <option value="reports">reports only</option>
                     <option value="admin">admin</option>
                   </select>
                   <Button

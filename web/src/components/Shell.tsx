@@ -49,9 +49,18 @@ export function hashQuery(): string {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
+/** Pages a restricted role can open (admins and viewers see everything). */
+export const ROLE_PAGES: Record<string, string[]> = {
+  safeguarding: ["reports", "safeguarding", "urls", "search"],
+  reports: ["reports"],
+};
+
 export function usePage(): [PageId, (p: PageId) => void] {
+  const session = useSession();
+  const allowed = ROLE_PAGES[session?.me.role ?? ""];
   const read = (): PageId => {
     const id = window.location.hash.replace(/^#\/?/, "").split("?")[0] as PageId;
+    if (allowed && !allowed.includes(id)) return allowed[0] as PageId;
     return ALL_ITEMS.some((i) => i.id === id) ? id : "overview";
   };
   const [page, setPage] = useState<PageId>(read);
@@ -76,6 +85,7 @@ export function Sidebar(props: {
   mobileOpen: boolean; onClose: () => void; footer: ReactNode;
 }) {
   const { page, onNavigate, collapsed, onToggle, mobileOpen, onClose, footer } = props;
+  const allowed = ROLE_PAGES[useSession()?.me.role ?? ""];
   return (
     <>
       {mobileOpen && <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={onClose} />}
@@ -97,7 +107,7 @@ export function Sidebar(props: {
           )}
         </div>
         <nav className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-3 [scrollbar-width:thin]">
-          {NAV.map((g) => (
+          {NAV.map((g) => ({ ...g, items: allowed ? g.items.filter((i) => allowed.includes(i.id)) : g.items })).filter((g) => g.items.length > 0).map((g) => (
             <div key={g.group} className="mb-4">
               {!collapsed ? (
                 <div className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">{g.group}</div>

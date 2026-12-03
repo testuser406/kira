@@ -23,7 +23,7 @@ pub async fn get_bool(state: &AppState, key: &str) -> bool {
 
 /// True when this viewer must not see real user names.
 pub async fn masks_for(state: &AppState, user: &CurrentUser) -> bool {
-    user.0.role != "admin" && get_bool(state, "mask_users").await
+    !matches!(user.0.role.as_str(), "admin" | "safeguarding") && get_bool(state, "mask_users").await
 }
 
 /// Stable pseudonym (same name -> same alias) so rankings stay meaningful.

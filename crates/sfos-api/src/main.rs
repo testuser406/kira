@@ -11,6 +11,7 @@ mod identity;
 mod investigate;
 mod ipmap;
 mod live;
+mod oidc;
 mod productivity;
 mod query;
 mod report;
@@ -410,6 +411,9 @@ async fn main() -> Result<()> {
             get(api::retention_preview).put(api::update_retention),
         )
         .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/config", get(oidc::config))
+        .route("/api/v1/auth/oidc/login", get(oidc::login))
+        .route("/api/v1/auth/oidc/callback", get(oidc::callback))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route("/api/v1/auth/password", post(auth::change_own_password))

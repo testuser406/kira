@@ -380,6 +380,14 @@ def main():
     check("unknown device owner refused", admin.call("PUT", "/api/v1/devices/00:00:00:00:00:99/owner", {"owner": "dora"})[0] == 404)
     check("directory csv cleared", admin.call("DELETE", "/api/v1/directory?source=csv")[0] == 200)
 
+    # ---- roles + SSO (v1.21)
+    st, cfg = admin.call("GET", "/api/v1/auth/config")
+    check("auth config is public", st == 200 and cfg.get("oidc") is False, f"{st} {cfg}")
+    check("sso login refused when not configured", admin.call("GET", "/api/v1/auth/oidc/login")[0] in (404, 401))
+    st, _ = admin.call("POST", "/api/v1/users", {"username": "e2e-reports", "password": "e2e-pass-123456", "role": "reports"})
+    check("reports role user created", st in (201, 400), f"{st}")
+    check("bad role refused", admin.call("POST", "/api/v1/users", {"username": "e2e-badrole", "password": "e2e-pass-123456", "role": "root"})[0] == 400)
+
     # ---- Wi-Fi IP map + device sorting (v1.19)
     check("ip map needs ip column", admin.call("POST", "/api/v1/ip-users/import", raw="a,b\n1,2\n", ctype="text/csv")[0] == 400)
     st, im = admin.call("POST", "/api/v1/ip-users/import", raw="ip,username\n10.77.0.5,E2E\\wifi.one\n10.77.0.6,wifi.two\nbogus,x\n", ctype="text/csv")

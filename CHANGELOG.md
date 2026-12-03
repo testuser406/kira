@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.21.0]
+
+### Added
+- Roles: `safeguarding` (read-only Safeguarding, URL Archive, Search, Reports and Directory; sees real names) and
+  `reports` (read-only Reports). The sidebar shows only the pages a role can open; the API refuses everything else.
+- Single sign-on with OpenID Connect (authorization code + PKCE; Entra ID, Google, Okta, Keycloak...): `OIDC_ISSUER`,
+  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URL`, optional `OIDC_DEFAULT_ROLE`, `OIDC_ADMIN_EMAILS`,
+  `OIDC_ALLOWED_DOMAINS`, `OIDC_BUTTON_LABEL`. New users are created on first sign-in; local accounts keep working.
+  The ID token comes straight from the provider's token endpoint; issuer, audience, expiry and nonce are checked.
+
 ## [1.20.0]
 
 ### Added

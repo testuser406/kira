@@ -105,7 +105,7 @@ impl AuthState {
     }
 }
 
-fn json_error(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn json_error(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()
 }
 
@@ -163,14 +163,14 @@ fn cookie_token(headers: &HeaderMap) -> Option<String> {
     })
 }
 
-fn session_cookie(cfg: &AuthConfig, token: &str, max_age_secs: i64) -> String {
+pub(crate) fn session_cookie(cfg: &AuthConfig, token: &str, max_age_secs: i64) -> String {
     let secure = if cfg.cookie_secure { "; Secure" } else { "" };
     format!(
         "{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age_secs}{secure}"
     )
 }
 
-fn client_ip(cfg: &AuthConfig, headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+pub(crate) fn client_ip(cfg: &AuthConfig, headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     if cfg.trust_proxy {
         if let Some(ip) = headers
             .get("x-forwarded-for")
@@ -264,10 +264,39 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     })
 }
 
+pub const ROLES: [&str; 4] = ["admin", "viewer", "safeguarding", "reports"];
+
+/// Read-only roles with a narrow scope: which `/api/` paths they may read.
+pub fn role_may_read(role: &str, path: &str) -> bool {
+    const COMMON: [&str; 4] = [
+        "/api/v1/auth/",
+        "/api/v1/meta",
+        "/api/v1/tenants",
+        "/api/v1/reports",
+    ];
+    const SAFEGUARDING: [&str; 5] = [
+        "/api/v1/safeguarding",
+        "/api/v1/urls",
+        "/api/v1/search",
+        "/api/v1/investigate",
+        "/api/v1/directory",
+    ];
+    let under = |prefixes: &[&str]| prefixes.iter().any(|p| path == *p || path.starts_with(p));
+    match role {
+        "safeguarding" => under(&COMMON) || under(&SAFEGUARDING),
+        "reports" => under(&COMMON),
+        _ => true,
+    }
+}
+
 /// Guards `/api/*` (except login). Viewers are read-only; `/api/v1/users*` is admin-only.
 pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    if !path.starts_with("/api/") || path == "/api/v1/auth/login" {
+    if !path.starts_with("/api/")
+        || path == "/api/v1/auth/login"
+        || path == "/api/v1/auth/config"
+        || path.starts_with("/api/v1/auth/oidc/")
+    {
         return next.run(req).await;
     }
     let bearer = bearer_token(req.headers());
@@ -312,6 +341,9 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     let self_service = path == "/api/v1/auth/logout" || path == "/api/v1/auth/password";
     if user.role != "admin" && !self_service && (!read_only || path.starts_with("/api/v1/users")) {
         return json_error(StatusCode::FORBIDDEN, "administrator role required");
+    }
+    if !role_may_read(&user.role, &path) {
+        return json_error(StatusCode::FORBIDDEN, "your account cannot open this page");
     }
     // Viewers limited to some firewalls: the `tenant` they ask for must be one of theirs, and a
     // request without one is pinned to their first firewall instead of the server default.
@@ -571,8 +603,11 @@ pub async fn create_user(
             "password must be 10-128 characters",
         );
     }
-    if !matches!(body.role.as_str(), "admin" | "viewer") {
-        return json_error(StatusCode::BAD_REQUEST, "role must be admin or viewer");
+    if !ROLES.contains(&body.role.as_str()) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "role must be admin, viewer, safeguarding or reports",
+        );
     }
     let pw = body.password.clone();
     let hash = match tokio::task::spawn_blocking(move || hash_password(&pw)).await {
@@ -792,5 +827,24 @@ mod tests {
         assert_eq!(client_ip(&cfg, &h, Some(peer)), "10.0.0.1");
         cfg.trust_proxy = true;
         assert_eq!(client_ip(&cfg, &h, Some(peer)), "203.0.113.9");
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::role_may_read;
+
+    #[test]
+    fn narrow_roles_only_read_their_pages() {
+        assert!(role_may_read("admin", "/api/v1/system/health"));
+        assert!(role_may_read("viewer", "/api/v1/system/health"));
+        assert!(role_may_read("reports", "/api/v1/reports/summary"));
+        assert!(!role_may_read("reports", "/api/v1/safeguarding"));
+        assert!(!role_may_read("reports", "/api/v1/events"));
+        assert!(role_may_read("safeguarding", "/api/v1/safeguarding/user"));
+        assert!(role_may_read("safeguarding", "/api/v1/urls"));
+        assert!(role_may_read("safeguarding", "/api/v1/auth/me"));
+        assert!(!role_may_read("safeguarding", "/api/v1/system/health"));
+        assert!(!role_may_read("safeguarding", "/api/v1/tokens"));
     }
 }
