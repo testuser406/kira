@@ -46,6 +46,7 @@ async fn main() -> Result<()> {
             cfg.db_pool_size,
         )?;
         store.set_url_archive_days(cfg.url_archive_days);
+        store.set_archive_dir(cfg.archive_dir.as_ref().map(std::path::PathBuf::from));
         store.migrate().await.context("database migration failed")?;
         let default_tenant = store
             .ensure_tenant(&cfg.tenant_slug, &cfg.tenant_name)
@@ -66,6 +67,23 @@ async fn main() -> Result<()> {
             }
             Err(err) => return Err(err),
         }
+    };
+    // HA active/passive: only the collector holding the database lock listens; a standby waits here.
+    let _leader = if cfg.ha_standby {
+        tracing::info!("HA standby: waiting for the active collector to stop");
+        loop {
+            match store.try_leadership().await {
+                Ok(Some(lock)) => {
+                    tracing::info!("HA: this collector is now active");
+                    break Some(lock);
+                }
+                Ok(None) => {}
+                Err(err) => tracing::warn!(%err, "HA lock check failed"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    } else {
+        None
     };
     let retention_hours = store.global_retention_hours().await?;
     let mut entries = Vec::new();

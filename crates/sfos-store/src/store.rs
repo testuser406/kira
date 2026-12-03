@@ -270,6 +270,7 @@ pub struct Store {
     pub(crate) pool: Pool,
     /// Days of URLs to archive (0 = off); set by the collector.
     url_archive_days: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    archive_dir: std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
 }
 
 impl Store {
@@ -286,6 +287,25 @@ impl Store {
     }
 
     /// Archive visited URLs for this many days (0 disables the archive).
+    /// Active/passive HA: try to become the active collector. The returned connection holds a Postgres advisory
+    /// lock for as long as it is kept alive; when the process (or its database connection) dies, a standby takes over.
+    pub async fn try_leadership(&self) -> Result<Option<deadpool_postgres::ClientWrapper>> {
+        // Detached from the pool so the lock connection is never reused for other queries.
+        let client = deadpool_postgres::Object::take(self.pool.get().await?);
+        let got: bool = client
+            .query_one("SELECT pg_try_advisory_lock(7262001)", &[])
+            .await?
+            .get(0);
+        Ok(got.then_some(client))
+    }
+
+    /// Directory that receives gzip CSV exports of hourly data before it expires (None = just delete).
+    pub fn set_archive_dir(&self, dir: Option<std::path::PathBuf>) {
+        if let Ok(mut d) = self.archive_dir.lock() {
+            *d = dir;
+        }
+    }
+
     pub fn set_url_archive_days(&self, days: i64) {
         self.url_archive_days
             .store(days.clamp(0, 365), std::sync::atomic::Ordering::Relaxed);
@@ -328,6 +348,7 @@ impl Store {
         Ok(Self {
             pool,
             url_archive_days: Default::default(),
+            archive_dir: Default::default(),
         })
     }
 
@@ -1142,7 +1163,91 @@ impl Store {
             .await?)
     }
 
+    /// Export hourly rows older than `days` to `<dir>/hourly_activity_<timestamp>.csv.gz`, deleting each batch
+    /// only after its file was written. Returns the number of rows archived.
+    pub async fn archive_expired_hourly(&self, dir: &std::path::Path, days: i64) -> Result<u64> {
+        use std::io::Write;
+        const LIMIT: i64 = 50_000;
+        std::fs::create_dir_all(dir)?;
+        let cutoff = Utc::now() - chrono::Duration::days(days);
+        let client = self.pool.get().await?;
+        let mut total = 0u64;
+        for part in 0..1000 {
+            let rows = client
+                .query(
+                    "SELECT t.slug, h.hour, h.dimension, h.key, h.events, h.allowed, h.blocked,
+                            h.bytes_up, h.bytes_down, h.minutes
+                     FROM hourly_activity h JOIN tenants t ON t.id = h.tenant_id
+                     WHERE h.hour < $1
+                     ORDER BY h.hour LIMIT $2",
+                    &[&cutoff, &LIMIT],
+                )
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            let name = format!(
+                "hourly_activity_{}_{part:03}.csv.gz",
+                Utc::now().format("%Y%m%dT%H%M%S")
+            );
+            let tmp = dir.join(format!("{name}.part"));
+            let mut gz = flate2::write::GzEncoder::new(
+                std::fs::File::create(&tmp)?,
+                flate2::Compression::default(),
+            );
+            writeln!(
+                gz,
+                "tenant,hour,dimension,key,events,allowed,blocked,bytes_up,bytes_down,minutes"
+            )?;
+            let csv = |v: &str| {
+                if v.contains([',', '"', '\n', '\r']) {
+                    format!("\"{}\"", v.replace('"', "\"\""))
+                } else {
+                    v.to_string()
+                }
+            };
+            for r in &rows {
+                let hour: chrono::DateTime<Utc> = r.get(1);
+                writeln!(
+                    gz,
+                    "{},{},{},{},{},{},{},{},{},{}",
+                    csv(&r.get::<_, String>(0)),
+                    hour.to_rfc3339(),
+                    csv(&r.get::<_, String>(2)),
+                    csv(&r.get::<_, String>(3)),
+                    r.get::<_, i64>(4),
+                    r.get::<_, i64>(5),
+                    r.get::<_, i64>(6),
+                    r.get::<_, i64>(7),
+                    r.get::<_, i64>(8),
+                    r.get::<_, i64>(9),
+                )?;
+            }
+            gz.finish()?.sync_all()?;
+            std::fs::rename(&tmp, dir.join(&name))?;
+            // A full batch may stop in the middle of an hour: keep that hour for the next batch.
+            let last: chrono::DateTime<Utc> = rows[rows.len() - 1].get(1);
+            let upto = if rows.len() as i64 == LIMIT {
+                last
+            } else {
+                cutoff
+            };
+            total += client
+                .execute("DELETE FROM hourly_activity WHERE hour < $1", &[&upto])
+                .await?;
+            if rows.len() as i64 != LIMIT {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
     pub async fn drop_old_hourly(&self) -> Result<u64> {
+        let dir = self.archive_dir.lock().ok().and_then(|d| d.clone());
+        if let Some(dir) = dir {
+            // On failure nothing is deleted, so no data is lost; it is retried on the next pass.
+            self.archive_expired_hourly(&dir, 400).await?;
+        }
         let client = self.pool.get().await?;
         client
             .execute(

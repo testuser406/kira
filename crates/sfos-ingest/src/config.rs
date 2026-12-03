@@ -22,6 +22,10 @@ pub struct Config {
     pub retention_hours: i64,
     /// Days of visited URLs kept for forensic drill-down (0 = off).
     pub url_archive_days: i64,
+    /// Folder for gzip CSV exports of hourly data older than 400 days (unset = just delete).
+    pub archive_dir: Option<String>,
+    /// Passive collector: waits (without binding the syslog ports) until the active one is gone.
+    pub ha_standby: bool,
     pub keep_extended_attributes: bool,
     pub batch_size: usize,
     pub batch_ms: u64,
@@ -58,6 +62,17 @@ impl Config {
             default_tz_offset_minutes,
             retention_hours: env_parse("RETENTION_HOURS", 6)?.clamp(1, 168),
             url_archive_days: env_parse("URL_ARCHIVE_DAYS", 30)?.clamp(0, 365),
+            ha_standby: matches!(
+                std::env::var("HA_STANDBY")
+                    .ok()
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("1" | "true" | "yes")
+            ),
+            archive_dir: std::env::var("ARCHIVE_DIR")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
             keep_extended_attributes: env_bool("KEEP_EXTENDED_ATTRIBUTES", false)?,
             batch_size: env_parse::<usize>("BATCH_SIZE", 5_000)?.clamp(1, 10_000),
             batch_ms: env_parse::<u64>("BATCH_MS", 2_000)?.clamp(50, 60_000),

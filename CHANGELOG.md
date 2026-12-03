@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.23.0]
+
+### Added
+- Archive before delete: with `ARCHIVE_DIR` set, hourly data older than 400 days is exported as gzip CSV
+  (`hourly_activity_<time>_<n>.csv.gz`) before it is removed. Each batch is deleted only after its file is written;
+  on any error nothing is deleted and it is retried on the next maintenance pass.
+- HA active/passive: `HA_STANDBY=true` runs a second collector against the same database. It holds back (no syslog
+  ports bound) until the active collector's database lock is released, then takes over within ~5 s.
+  Limits: the database itself is not made redundant, and the firewall must send to both collectors (or a shared IP).
+
 ## [1.22.0]
 
 ### Added
