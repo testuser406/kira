@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.30.0]
+
+### Added
+- Windows: logs of the last 5 starts are kept; releases carry a SHA-256 file that `kira.ps1 update` checks;
+  `kira.ps1 update -Package <zip>` installs offline; `kira.ps1 rollback` restores the previous program files
+  (not the database). Upgrade and rollback are tested on Windows CI.
+- Limits: no MSI and no code signing (needs a signing certificate); logs rotate at start, not while running.
+
 ## [1.29.0]
 
 ### Security
