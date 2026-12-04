@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.33.1]
+
+### Fixed
+- Slowdown introduced in 1.33.0: the hourly history cleanup (every 5 minutes) scanned the whole `hourly_activity`
+  table. It now uses the index again (about 550 ms to a few ms on a 3 million row test table).
+
 ## [1.33.0]
 
 ### Added

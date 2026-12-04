@@ -1190,78 +1190,95 @@ impl Store {
         let default_days = days as i32;
         let client = self.pool.get().await?;
         let mut total = 0u64;
-        for part in 0..1000 {
-            let rows = client
-                .query(
-                    "SELECT t.slug, h.hour, h.dimension, h.key, h.events, h.allowed, h.blocked,
+        let mut part = 0;
+        // Per firewall so the (tenant_id, hour) primary key is used; a join cannot do that.
+        for (tenant, keep) in self.history_limits(default_days).await? {
+            let cutoff = now - chrono::Duration::days(i64::from(keep));
+            for _ in 0..1000 {
+                let rows = client
+                    .query(
+                        "SELECT t.slug, h.hour, h.dimension, h.key, h.events, h.allowed, h.blocked,
                             h.bytes_up, h.bytes_down, h.minutes
                      FROM hourly_activity h JOIN tenants t ON t.id = h.tenant_id
-                     WHERE h.hour < $1::timestamptz - make_interval(days => coalesce(t.history_days, $3))
-                     ORDER BY h.hour LIMIT $2",
-                    &[&now, &LIMIT, &default_days],
-                )
-                .await?;
-            if rows.is_empty() {
-                break;
-            }
-            let name = format!(
-                "hourly_activity_{}_{part:03}.csv.gz",
-                Utc::now().format("%Y%m%dT%H%M%S")
-            );
-            let tmp = dir.join(format!("{name}.part"));
-            let mut gz = flate2::write::GzEncoder::new(
-                std::fs::File::create(&tmp)?,
-                flate2::Compression::default(),
-            );
-            writeln!(
-                gz,
-                "tenant,hour,dimension,key,events,allowed,blocked,bytes_up,bytes_down,minutes"
-            )?;
-            let csv = |v: &str| {
-                if v.contains([',', '"', '\n', '\r']) {
-                    format!("\"{}\"", v.replace('"', "\"\""))
-                } else {
-                    v.to_string()
+                     WHERE h.tenant_id = $1 AND h.hour < $2
+                     ORDER BY h.hour LIMIT $3",
+                        &[&tenant, &cutoff, &LIMIT],
+                    )
+                    .await?;
+                if rows.is_empty() {
+                    break;
                 }
-            };
-            for r in &rows {
-                let hour: chrono::DateTime<Utc> = r.get(1);
+                part += 1;
+                let name = format!(
+                    "hourly_activity_{}_{part:03}.csv.gz",
+                    Utc::now().format("%Y%m%dT%H%M%S")
+                );
+                let tmp = dir.join(format!("{name}.part"));
+                let mut gz = flate2::write::GzEncoder::new(
+                    std::fs::File::create(&tmp)?,
+                    flate2::Compression::default(),
+                );
                 writeln!(
                     gz,
-                    "{},{},{},{},{},{},{},{},{},{}",
-                    csv(&r.get::<_, String>(0)),
-                    hour.to_rfc3339(),
-                    csv(&r.get::<_, String>(2)),
-                    csv(&r.get::<_, String>(3)),
-                    r.get::<_, i64>(4),
-                    r.get::<_, i64>(5),
-                    r.get::<_, i64>(6),
-                    r.get::<_, i64>(7),
-                    r.get::<_, i64>(8),
-                    r.get::<_, i64>(9),
+                    "tenant,hour,dimension,key,events,allowed,blocked,bytes_up,bytes_down,minutes"
                 )?;
-            }
-            gz.finish()?.sync_all()?;
-            std::fs::rename(&tmp, dir.join(&name))?;
-            // A full batch may stop in the middle of an hour: keep that hour for the next batch.
-            let last: chrono::DateTime<Utc> = rows[rows.len() - 1].get(1);
-            let upto = if rows.len() as i64 == LIMIT {
-                last
-            } else {
-                now
-            };
-            total += client
-                .execute(
-                    "DELETE FROM hourly_activity h USING tenants t WHERE t.id = h.tenant_id AND h.hour < $1
-                     AND h.hour < $2::timestamptz - make_interval(days => coalesce(t.history_days, $3))",
-                    &[&upto, &now, &default_days],
-                )
-                .await?;
-            if rows.len() as i64 != LIMIT {
-                break;
+                let csv = |v: &str| {
+                    if v.contains([',', '"', '\n', '\r']) {
+                        format!("\"{}\"", v.replace('"', "\"\""))
+                    } else {
+                        v.to_string()
+                    }
+                };
+                for r in &rows {
+                    let hour: chrono::DateTime<Utc> = r.get(1);
+                    writeln!(
+                        gz,
+                        "{},{},{},{},{},{},{},{},{},{}",
+                        csv(&r.get::<_, String>(0)),
+                        hour.to_rfc3339(),
+                        csv(&r.get::<_, String>(2)),
+                        csv(&r.get::<_, String>(3)),
+                        r.get::<_, i64>(4),
+                        r.get::<_, i64>(5),
+                        r.get::<_, i64>(6),
+                        r.get::<_, i64>(7),
+                        r.get::<_, i64>(8),
+                        r.get::<_, i64>(9),
+                    )?;
+                }
+                gz.finish()?.sync_all()?;
+                std::fs::rename(&tmp, dir.join(&name))?;
+                // A full batch may stop in the middle of an hour: keep that hour for the next batch.
+                let last: chrono::DateTime<Utc> = rows[rows.len() - 1].get(1);
+                let upto = if rows.len() as i64 == LIMIT {
+                    last
+                } else {
+                    cutoff
+                };
+                total += client
+                    .execute(
+                        "DELETE FROM hourly_activity WHERE tenant_id = $1 AND hour < $2",
+                        &[&tenant, &upto],
+                    )
+                    .await?;
+                if rows.len() as i64 != LIMIT {
+                    break;
+                }
             }
         }
         Ok(total)
+    }
+
+    /// (firewall, days of hourly history to keep).
+    async fn history_limits(&self, default_days: i32) -> Result<Vec<(Uuid, i32)>> {
+        let client = self.pool.get().await?;
+        let rows = client
+            .query(
+                "SELECT id, coalesce(history_days, $1) FROM tenants",
+                &[&default_days],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
     pub async fn drop_old_hourly(&self) -> Result<u64> {
@@ -1277,13 +1294,16 @@ impl Store {
                 &[],
             )
             .await?;
-        Ok(client
-            .execute(
-                "DELETE FROM hourly_activity h USING tenants t WHERE t.id = h.tenant_id
-                 AND h.hour < now() - make_interval(days => coalesce(t.history_days, 400))",
-                &[],
-            )
-            .await?)
+        let mut deleted = 0;
+        for (tenant, keep) in self.history_limits(400).await? {
+            deleted += client
+                .execute(
+                    "DELETE FROM hourly_activity WHERE tenant_id = $1 AND hour < now() - make_interval(days => $2)",
+                    &[&tenant, &keep],
+                )
+                .await?;
+        }
+        Ok(deleted)
     }
 
     /// Load a `hourly_activity_*.csv.gz` archive back. Existing rows are kept. Fails, changing nothing, when
