@@ -183,6 +183,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0047_history_days",
         include_str!("../migrations/0047_history_days.sql"),
     ),
+    (
+        "0048_ai_activity",
+        include_str!("../migrations/0048_ai_activity.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).
@@ -772,7 +776,23 @@ impl Store {
         let (mut at, mut ab) = (vec![], vec![]);
         let (mut st, mut su, mut se, mut sq, mut sb) = (vec![], vec![], vec![], vec![], vec![]);
         let (mut vt, mut vu, mut vi, mut vb) = (vec![], vec![], vec![], vec![]);
+        let (mut it, mut iu, mut ik, mut ib, mut iy) = (vec![], vec![], vec![], vec![], vec![]);
         for e in events {
+            if e.category_group == sfos_core::model::CategoryGroup::Web {
+                let tool = e.domain.as_deref().and_then(sfos_core::webextract::ai_tool);
+                let user = e
+                    .user_name
+                    .as_deref()
+                    .filter(|u| !u.is_empty())
+                    .or(e.src_ip.as_deref());
+                if let (Some(tool), Some(user)) = (tool, user) {
+                    it.push(e.ts);
+                    iu.push(user.to_string());
+                    ik.push(tool.to_string());
+                    ib.push(e.action == Some(Action::Blocked));
+                    iy.push(e.sent_bytes.unwrap_or(0) + e.recv_bytes.unwrap_or(0));
+                }
+            }
             let Some(url) = e.url.as_deref().filter(|u| !u.is_empty()) else {
                 continue;
             };
@@ -807,7 +827,7 @@ impl Store {
                 vb.push(blocked);
             }
         }
-        if st.is_empty() && vt.is_empty() && at.is_empty() {
+        if st.is_empty() && vt.is_empty() && at.is_empty() && it.is_empty() {
             return Ok(());
         }
         let sp = tx.transaction().await?;
@@ -825,6 +845,22 @@ impl Store {
                     "INSERT INTO web_searches (tenant_id, ts, user_key, engine, term, blocked)
                      SELECT $1, * FROM UNNEST($2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::bool[])",
                     &[&tenant_id, &st, &su, &se, &sq, &sb],
+                )
+                .await?;
+            }
+            if !it.is_empty() {
+                // Sorted insert order keeps concurrent writers from deadlocking on the upsert.
+                sp.execute(
+                    "INSERT INTO ai_activity (tenant_id, hour, user_key, tool, events, blocked, bytes)
+                     SELECT $1, date_trunc('hour', ts), user_key, tool, count(*), count(*) FILTER (WHERE blocked), sum(bytes)::bigint
+                     FROM UNNEST($2::timestamptz[], $3::text[], $4::text[], $5::bool[], $6::bigint[])
+                          AS t(ts, user_key, tool, blocked, bytes)
+                     GROUP BY 2, 3, 4 ORDER BY 2, 3, 4
+                     ON CONFLICT (tenant_id, hour, user_key, tool) DO UPDATE SET
+                         events = ai_activity.events + EXCLUDED.events,
+                         blocked = ai_activity.blocked + EXCLUDED.blocked,
+                         bytes = ai_activity.bytes + EXCLUDED.bytes",
+                    &[&tenant_id, &it, &iu, &ik, &ib, &iy],
                 )
                 .await?;
             }
@@ -1167,7 +1203,13 @@ impl Store {
                 &[],
             )
             .await?;
-        Ok(a + b)
+        let c = client
+            .execute(
+                "DELETE FROM ai_activity WHERE hour < now() - interval '90 days'",
+                &[],
+            )
+            .await?;
+        Ok(a + b + c)
     }
 
     pub async fn drop_old_shares(&self) -> Result<u64> {

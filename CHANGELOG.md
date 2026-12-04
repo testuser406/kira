@@ -6,6 +6,17 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.34.0]
+
+### Added
+- **AI tool usage** report: which AI assistants (ChatGPT, Claude, Gemini, Copilot, Perplexity and others) are used, by
+  whom, how often, and how much was blocked. It works from host names, so HTTPS inspection is not needed. History is
+  kept for 90 days and collection starts with this version.
+- AI prompts that appear in a web address (`?q=` / `?prompt=`) are captured like search terms, so safeguarding
+  keywords apply to them too. Prompts typed into a page are not in firewall logs and cannot be seen.
+- **Unproductive browsing** alert: fires when a user spends N minutes (1-60) of the last hour on sites in
+  categories marked unproductive.
+
 ## [1.33.1]
 
 ### Fixed

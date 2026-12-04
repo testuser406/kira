@@ -186,10 +186,25 @@ def main():
     st, _ = admin.call("DELETE", "/api/v1/productivity/guidelines?kind=site&key=e2e-test.example")
     check("admin can delete a guideline", st == 200)
 
+    # ---- AI tool usage and URL prompts (v1.34)
+    send_tcp(host, int(port), [line(datetime.now(timezone.utc), log_type="Content Filtering", log_component="HTTP",
+                                    user_name=tag + "-alice", src_ip=ip_known, dst_ip="93.184.216.50", dst_port=443, protocol="TCP",
+                                    domain="chatgpt.com", url=f"https://chatgpt.com/?q={tag}+prompt")])
+    time.sleep(4)
+    st, ai = admin.call("GET", "/api/v1/reports/summary?type=ai_usage&from=1h")
+    secs = {s["title"]: s["rows"] for s in ai.get("sections", [])} if st == 200 else {}
+    check("AI usage report lists the tool", any(r[0] == "ChatGPT" for r in secs.get("AI tools", [])), f"{st} {str(ai)[:200]}")
+    check("AI prompt from the URL is shown", any(r[3] == f"{tag} prompt" for r in secs.get("Recent prompts", [])), str(secs.get("Recent prompts"))[:200])
+    st, rb = admin.call("POST", "/api/v1/alerts/rules", {"name": "e2e-unproductive", "condition_type": "unproductive", "threshold": "30", "severity": "low"})
+    uid = ((rb or {}).get("rule") or {}).get("id") if st == 200 else None
+    check("unproductive browsing alert accepted", bool(uid), f"{st} {str(rb)[:100]}")
+    if uid:
+        admin.call("DELETE", f"/api/v1/alerts/rules/{uid}")
+
     # ---- summary reports (rollup based, concise)
     for rt in ("executive", "online_productivity", "user", "websites_allowed_blocked", "activity_timeline",
                "firewall_policy", "security_threat", "network_bandwidth", "vpn_connections", "subnet",
-               "internet_searches", "youtube_videos", "safeguarding", "department"):
+               "internet_searches", "youtube_videos", "safeguarding", "department", "ai_usage"):
         st, body = admin.call("GET", f"/api/v1/reports/summary?type={rt}&from=24h")
         check(f"summary {rt} builds", st == 200 and body.get("kpis") is not None and len(body.get("sections", [])) >= 1, f"{st} {str(body)[:120]}")
     st, ex = admin.call("GET", "/api/v1/reports/summary?type=executive&from=1h")

@@ -16,6 +16,7 @@ const TYPES: [string, string][] = [
   ["safeguarding", "Safeguarding"],
   ["department", "Department report"],
   ["internet_searches", "Internet searches"],
+  ["ai_usage", "AI tool usage"],
   ["youtube_videos", "YouTube videos"],
   ["user", "Users"],
   ["websites_allowed_blocked", "Allowed & blocked websites"],
@@ -27,7 +28,7 @@ const TYPES: [string, string][] = [
   ["activity_timeline", "Activity timeline"],
 ];
 const RANGES: [string, string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"], ["custom", "Custom range"]];
-const USER_TYPES = ["user_overview", "internet_searches", "youtube_videos", "safeguarding"];
+const USER_TYPES = ["user_overview", "ai_usage", "internet_searches", "youtube_videos", "safeguarding"];
 const DEPT_TYPES = ["department", "safeguarding"];
 const COLORS = ["#38bdf8", "#fb7185", "#34d399", "#fbbf24"];
 

@@ -17,6 +17,7 @@ const CONDITION_TYPES = [
   { value: "watchlist", label: "Watchlist hit (min findings/hour)" },
   { value: "safeguarding", label: "Safeguarding hit (min findings/hour)" },
   { value: "disk_low", label: "Low disk space (alert below % free)" },
+  { value: "unproductive", label: "Unproductive browsing (minutes by one user in an hour)" },
   { value: "collab_spike", label: "Unusual e-mail / chat volume (times the user's average)" },
 ] as const;
 

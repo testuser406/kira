@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::api::ApiError;
 
-pub const TYPES: [&str; 15] = [
+pub const TYPES: [&str; 16] = [
+    "ai_usage",
     "department",
     "safeguarding",
     "internet_searches",
@@ -424,6 +425,18 @@ async fn build_one(
             user,
             top.clamp(5, 100),
             &crate::directory::Filter::default(),
+        )
+        .await;
+    }
+    if report_type == "ai_usage" {
+        return build_ai(
+            client,
+            tenant,
+            tenant_name,
+            from,
+            to,
+            user,
+            top.clamp(5, 100),
         )
         .await;
     }
@@ -876,6 +889,116 @@ async fn build_one(
 
 pub(crate) fn ts_label(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// AI tool usage (by host name, no SSL inspection needed) plus any prompts that were visible in URLs.
+async fn build_ai(
+    client: &tokio_postgres::Client,
+    tenant: Uuid,
+    tenant_name: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    user: Option<String>,
+    top: i64,
+) -> Result<Summary, ApiError> {
+    let w = "tenant_id = $1 AND hour >= date_trunc('hour', $2::timestamptz) AND hour < $3 AND ($4::text IS NULL OR user_key = $4)";
+    let p: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&tenant, &from, &to, &user];
+    let pl: [&(dyn tokio_postgres::types::ToSql + Sync); 5] = [&tenant, &from, &to, &user, &top];
+    let tot = client
+        .query_one(
+            &format!("SELECT COALESCE(sum(events), 0)::bigint, count(DISTINCT user_key)::bigint, count(DISTINCT tool)::bigint, COALESCE(sum(blocked), 0)::bigint FROM ai_activity WHERE {w}"),
+            &p,
+        )
+        .await?;
+    let kpis = vec![
+        kpi("AI requests", tot.get(0), "count"),
+        kpi("Users", tot.get(1), "count"),
+        kpi("AI tools", tot.get(2), "count"),
+        kpi("Blocked", tot.get(3), "count"),
+    ];
+    let grouped = |by: &str, other: &str| {
+        format!("SELECT {by}, sum(events)::bigint, count(DISTINCT {other})::bigint, sum(blocked)::bigint, sum(bytes)::bigint FROM ai_activity WHERE {w} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $5")
+    };
+    let mut sections = Vec::new();
+    for (title, by, other, label, other_label) in [
+        ("AI tools", "tool", "user_key", "Tool", "Users"),
+        ("Users of AI tools", "user_key", "tool", "User", "Tools"),
+    ] {
+        let rows = client
+            .query(&grouped(by, other), &pl)
+            .await?
+            .iter()
+            .map(|r| {
+                vec![
+                    json!(r.get::<_, String>(0)),
+                    json!(r.get::<_, i64>(1)),
+                    json!(r.get::<_, i64>(2)),
+                    json!(r.get::<_, i64>(3)),
+                    json!(r.get::<_, i64>(4)),
+                ]
+            })
+            .collect();
+        sections.push(section(
+            title,
+            vec![
+                col(label, "text"),
+                col("Requests", "count"),
+                col(other_label, "count"),
+                col("Blocked", "count"),
+                col("Traffic", "bytes"),
+            ],
+            rows,
+        ));
+    }
+    let rows = client
+        .query(
+            "SELECT s.ts, s.user_key, s.engine, s.term, s.blocked FROM web_searches s
+             WHERE s.tenant_id = $1 AND s.ts >= $2 AND s.ts < $3 AND ($4::text IS NULL OR s.user_key = $4)
+               AND s.engine IN (SELECT DISTINCT tool FROM ai_activity WHERE tenant_id = $1)
+             ORDER BY s.ts DESC LIMIT $5",
+            &pl,
+        )
+        .await?
+        .iter()
+        .map(|r| {
+            vec![
+                json!(ts_label(r.get(0))),
+                json!(r.get::<_, String>(1)),
+                json!(r.get::<_, String>(2)),
+                json!(r.get::<_, String>(3)),
+                json!(if r.get::<_, bool>(4) { "blocked" } else { "allowed" }),
+            ]
+        })
+        .collect();
+    let mut prompts = section(
+        "Recent prompts",
+        vec![
+            col("Time", "text"),
+            col("User", "text"),
+            col("Tool", "text"),
+            col("Prompt", "text"),
+            col("Action", "text"),
+        ],
+        rows,
+    );
+    prompts.note = Some("Only prompts that appear in a web address (with HTTPS inspection) can be seen. Prompts typed into the page are not in firewall logs.".into());
+    sections.push(prompts);
+    Ok(Summary {
+        report_type: "ai_usage".into(),
+        title: "AI tool usage".into(),
+        tenant: tenant_name.to_string(),
+        from,
+        to,
+        generated: Utc::now(),
+        granularity: if (to - from) > Duration::hours(72) {
+            "day"
+        } else {
+            "hour"
+        },
+        user,
+        kpis,
+        sections,
+    })
 }
 
 /// Searches and YouTube views come from the (90-day) event extracts, not the rollups.

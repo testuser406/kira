@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{send_email, ApiError, AppState};
 
-pub const CONDITIONS: [&str; 14] = [
+pub const CONDITIONS: [&str; 15] = [
     "threat",
     "blocked_category",
     "large_transfer",
@@ -25,6 +25,7 @@ pub const CONDITIONS: [&str; 14] = [
     "disk_low",
     "safeguarding",
     "collab_spike",
+    "unproductive",
 ];
 
 /// Users whose sent e-mail + chat on the newest report day exceeds `factor` times their average of the
@@ -44,6 +45,29 @@ async fn collab_spikes(client: &deadpool_postgres::Client, factor: i64) -> Resul
         )
         .await?;
     Ok(row.get(0))
+}
+
+/// Users with at least `mins` distinct minutes on unproductive categories since `since`.
+async fn unproductive_users(
+    client: &deadpool_postgres::Client,
+    tenant: Uuid,
+    since: DateTime<Utc>,
+    mins: i64,
+) -> Result<i64, ApiError> {
+    let n: i64 = client
+                .query_one(
+                    "SELECT count(*)::bigint FROM (
+                        SELECT split_part(m.key, E'\\t', 1) FROM minute_rollups m
+                        JOIN productivity_guidelines g ON g.tenant_id = m.tenant_id AND g.kind = 'category'
+                             AND g.key = split_part(m.key, E'\\t', 2) AND g.class = 'unproductive'
+                        WHERE m.tenant_id = $1 AND m.dimension = 'user_categories' AND m.bucket >= $2
+                        GROUP BY 1 HAVING count(DISTINCT m.bucket) >= $3::bigint
+                     ) u",
+                    &[&tenant, &since, &mins],
+                )
+                .await?
+                .get(0);
+    Ok(n)
 }
 
 /// Returns a message when the rule's condition holds right now.
@@ -84,6 +108,14 @@ pub async fn check(
             let n = collab_spikes(client, factor).await?;
             (n > 0).then(|| {
                 format!("{n} user(s) sent more than {factor}x their usual e-mail and chat volume on the latest report day (see E-mail & Chat)")
+            })
+        }
+        // Threshold = minutes of unproductive browsing by one user in the last hour. No names in the message.
+        "unproductive" => {
+            let t = num(&rule.threshold, 30).clamp(1, 60);
+            let n = unproductive_users(client, tenant, since, t).await?;
+            (n > 0).then(|| {
+                format!("{n} user(s) spent {t} or more minutes on unproductive sites in the last hour (see Productivity)")
             })
         }
         "threat" => {
@@ -433,6 +465,51 @@ mod webhook_tests {
         assert_eq!(collab_spikes(&client, 50).await.expect("query"), 0);
         client
             .execute("DELETE FROM collab_activity", &[])
+            .await
+            .expect("clean");
+    }
+
+    #[tokio::test]
+    async fn unproductive_browsing_counts_users_over_the_limit() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let _guard = crate::DB_LOCK.lock().await;
+        let store = sfos_store::Store::connect(&url, 2).expect("connect");
+        store.migrate().await.expect("migrate");
+        let client = store.pool().get().await.expect("client");
+        let slug = format!("unprod-{}", Uuid::new_v4().simple());
+        let tenant: Uuid = client
+            .query_one(
+                "INSERT INTO tenants (slug, name) VALUES ($1, $1) RETURNING id",
+                &[&slug],
+            )
+            .await
+            .expect("tenant")
+            .get(0);
+        client
+            .execute(
+                "INSERT INTO productivity_guidelines (tenant_id, kind, key, class) VALUES ($1, 'category', 'games', 'unproductive')",
+                &[&tenant],
+            )
+            .await
+            .expect("guideline");
+        client
+            .execute(
+                "INSERT INTO minute_rollups (tenant_id, bucket, dimension, key, events)
+                 SELECT $1, date_trunc('minute', now()) - make_interval(mins => m), 'user_categories', u || E'\\tgames', 1
+                 FROM generate_series(1, 20) m, unnest(ARRAY['gamer', 'brief']) u WHERE u = 'gamer' OR m <= 3",
+                &[&tenant],
+            )
+            .await
+            .expect("seed");
+        let since = Utc::now() - Duration::hours(1);
+        let count = |mins| unproductive_users(&client, tenant, since, mins);
+        assert_eq!(count(10).await.expect("query"), 1);
+        assert_eq!(count(2).await.expect("query"), 2);
+        assert_eq!(count(30).await.expect("query"), 0);
+        client
+            .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
             .await
             .expect("clean");
     }

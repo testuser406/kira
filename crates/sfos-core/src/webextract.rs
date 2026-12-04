@@ -66,8 +66,53 @@ fn host_is(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{domain}"))
 }
 
+/// AI assistants recognised by host (the host itself or any subdomain).
+const AI_TOOLS: [(&str, &str); 22] = [
+    ("chatgpt.com", "ChatGPT"),
+    ("chat.openai.com", "ChatGPT"),
+    ("api.openai.com", "OpenAI API"),
+    ("claude.ai", "Claude"),
+    ("api.anthropic.com", "Anthropic API"),
+    ("gemini.google.com", "Gemini"),
+    ("notebooklm.google.com", "NotebookLM"),
+    ("copilot.microsoft.com", "Microsoft Copilot"),
+    ("githubcopilot.com", "GitHub Copilot"),
+    ("perplexity.ai", "Perplexity"),
+    ("deepseek.com", "DeepSeek"),
+    ("grok.com", "Grok"),
+    ("poe.com", "Poe"),
+    ("character.ai", "Character.AI"),
+    ("mistral.ai", "Mistral"),
+    ("meta.ai", "Meta AI"),
+    ("you.com", "You.com"),
+    ("phind.com", "Phind"),
+    ("huggingface.co", "Hugging Face"),
+    ("midjourney.com", "Midjourney"),
+    ("quillbot.com", "QuillBot"),
+    ("openrouter.ai", "OpenRouter"),
+];
+
+/// Name of the AI tool behind a host name, if it is one.
+pub fn ai_tool(host: &str) -> Option<&'static str> {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    AI_TOOLS
+        .iter()
+        .find_map(|(d, name)| host_is(&host, d).then_some(*name))
+}
+
+/// A prompt carried in an AI tool's URL (`?q=` / `?prompt=`). Prompts typed into the page are sent in
+/// the request body and never reach firewall logs.
+fn ai_prompt(host: &str, query: &str) -> Option<Search> {
+    let engine = ai_tool(host)?;
+    let term = clean(param(query, &["q", "prompt"])?)?;
+    Some(Search { engine, term })
+}
+
 pub fn search_term(url: &str) -> Option<Search> {
     let (host, path, query) = split_url(url);
+    if let Some(prompt) = ai_prompt(&host, &query) {
+        return Some(prompt);
+    }
     let (engine, names, ok): (&'static str, &[&str], bool) =
         if host_is(&host, "google.com") || host.starts_with("google.") || host.contains(".google.")
         {
@@ -134,6 +179,17 @@ pub fn youtube_video(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_tools_and_url_prompts_are_recognised() {
+        assert_eq!(ai_tool("chatgpt.com"), Some("ChatGPT"));
+        assert_eq!(ai_tool("api.perplexity.ai"), Some("Perplexity"));
+        assert_eq!(ai_tool("notchatgpt.com"), None);
+        assert_eq!(ai_tool("google.com"), None);
+        let s = search_term("https://chatgpt.com/?q=write+my%20essay").unwrap();
+        assert_eq!((s.engine, s.term.as_str()), ("ChatGPT", "write my essay"));
+        assert!(search_term("https://claude.ai/chat/abc").is_none());
+    }
 
     #[test]
     fn google_search_is_decoded() {
