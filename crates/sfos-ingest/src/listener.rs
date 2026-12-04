@@ -49,6 +49,10 @@ pub async fn run_udp(
                 continue;
             }
             metrics.lines.fetch_add(1, Ordering::Relaxed);
+            if crate::identity::submit(tenant_id, line) {
+                metrics.parsed.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             match parse_with_options(line, tz_offset_minutes, keep_extended_attributes) {
                 Ok(event) => {
                     metrics.parsed.fetch_add(1, Ordering::Relaxed);
@@ -193,6 +197,10 @@ async fn dispatch_line(
         return Ok(());
     }
     metrics.lines.fetch_add(1, Ordering::Relaxed);
+    if crate::identity::submit(tenant_id, text) {
+        metrics.parsed.fetch_add(1, Ordering::Relaxed);
+        return Ok(());
+    }
     match parse_with_options(text, tz_offset_minutes, keep_extended_attributes) {
         Ok(event) => {
             metrics.parsed.fetch_add(1, Ordering::Relaxed);

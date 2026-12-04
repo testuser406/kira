@@ -6,6 +6,7 @@ edition.workspace = true
 description = "Sophos Firewall (SFOS) syslog parser and normalized event model"
 
 [dependencies]
+serde_json = { workspace = true }
 chrono.workspace = true
 serde.workspace = true
 thiserror.workspace = true

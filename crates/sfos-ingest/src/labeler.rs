@@ -12,12 +12,18 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::pipeline::IpLabels;
 
 /// Keep the imported Wi-Fi IP -> user map current (refreshed every minute).
-pub fn spawn_ip_users(store: Store, map: crate::pipeline::IpUsers) {
+pub fn spawn_ip_users(store: Store, map: crate::pipeline::IpUsers, identity_ttl: i64) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         loop {
             tick.tick().await;
-            match store.load_ip_users().await {
+            // Live identity sessions override the static CSV map.
+            let loaded = async {
+                let mut rows = store.load_ip_users().await?;
+                rows.extend(store.load_identity_users(identity_ttl).await?);
+                anyhow::Ok(rows)
+            };
+            match loaded.await {
                 Ok(rows) => {
                     let m = rows.into_iter().map(|(t, ip, u)| ((t, ip), u)).collect();
                     if let Ok(mut guard) = map.write() {

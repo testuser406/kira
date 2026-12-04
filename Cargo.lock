@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-api"
-version = "1.27.0"
+version = "1.28.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2117,16 +2117,17 @@ dependencies = [
 
 [[package]]
 name = "sfos-core"
-version = "1.27.0"
+version = "1.28.0"
 dependencies = [
  "chrono",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
 [[package]]
 name = "sfos-ingest"
-version = "1.27.0"
+version = "1.28.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2148,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-store"
-version = "1.27.0"
+version = "1.28.0"
 dependencies = [
  "anyhow",
  "bytes",

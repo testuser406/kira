@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.28.0]
+
+### Added
+- Identity events (`IDENTITY_EVENTS=true`, off by default): Windows logons 4624/4768 (NXLog JSON), DHCP ACKs and RADIUS
+  accounting map addresses to users without a CSV. Sessions expire after `IDENTITY_TTL_HOURS` (8).
+- User history (Directory page, `/api/v1/identity/history`): addresses/devices seen and department/office changes.
+- Limits: tested with sample lines only, not a live domain controller, DHCP or RADIUS server. Times are receive times.
+
 ## [1.27.0]
 
 ### Added

@@ -9,6 +9,7 @@ pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_ne
 
 mod firewalls;
 mod identity;
+mod identity_history;
 mod investigate;
 mod ipmap;
 mod live;
@@ -286,6 +287,7 @@ async fn main() -> Result<()> {
             put(firewalls::set_user_tenants),
         )
         .route("/api/v1/urls", get(urls::list))
+        .route("/api/v1/identity/history", get(identity_history::history))
         .route("/api/v1/ip-users", get(ipmap::list).delete(ipmap::clear))
         .route("/api/v1/ip-users/import", post(ipmap::import))
         .route("/api/v1/devices", get(watch::devices))

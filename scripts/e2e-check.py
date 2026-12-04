@@ -447,6 +447,13 @@ def main():
         check("revoked share link stops working", anon.raw("GET", sh["url"])[0] == 404)
     check("bad share token is 404", Client(admin.base).raw("GET", "/share/not-a-token")[0] == 404)
 
+    # ---- identity history (v1.28)
+    for dep in ("Sales", "IT"):
+        admin.call("POST", "/api/v1/directory/import", raw=f"username,department\ne2e.mover,{dep}\n", ctype="text/csv")
+    st, hist = admin.call("GET", "/api/v1/identity/history?user=e2e.mover")
+    deps = [d["department"] for d in hist.get("departments", [])] if st == 200 else []
+    check("department move is in the history", deps[:2] == ["IT", "Sales"], f"{st} {deps}")
+
     # ---- rate limiting last (it would lock this IP out)
     if not a.skip_ratelimit:
         t = Client(a.api)

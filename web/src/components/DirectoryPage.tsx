@@ -10,6 +10,11 @@ const PROVIDERS: Record<string, [string, string]> = {
   entra: ["Microsoft Entra ID", "Set ENTRA_TENANT_ID, ENTRA_CLIENT_ID and ENTRA_CLIENT_SECRET (app with User.Read.All and GroupMember.Read.All)"],
   google: ["Google Workspace", "Set GOOGLE_SA_KEY_FILE and GOOGLE_ADMIN_EMAIL (service account with domain-wide delegation)"],
 };
+interface History {
+  user: string;
+  sessions: { ip: string; mac: string; source: string; started_at: string; ended_at: string | null }[];
+  departments: { department: string; office: string; changed_at: string }[];
+}
 interface Dir { total: number; users: DirUser[]; departments: Count[]; offices: Count[]; groups: Count[]; providers: Provider[] }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -32,6 +37,10 @@ export function DirectoryPage() {
   const [replace, setReplace] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<History | null>(null);
+  const showHistory = async (user: string) => {
+    try { setHistory(await call<History>(`/api/v1/identity/history?user=${encodeURIComponent(user)}`)); setError(null); } catch (err) { setError((err as Error).message); }
+  };
 
   const load = useCallback(async () => {
     try { setDir(await call<Dir>(`/api/v1/directory?search=${encodeURIComponent(search)}&department=${encodeURIComponent(department)}`)); setError(null); } catch (err) { setError((err as Error).message); }
@@ -91,12 +100,22 @@ export function DirectoryPage() {
           {dir && dir.users.length ? (
             <div className="max-h-96 overflow-auto"><table className="w-full"><thead className="text-left text-slate-400"><tr><th>User</th><th>Name</th><th>Department</th><th>Office</th><th>Groups</th><th>Source</th></tr></thead><tbody>
               {dir.users.map((u) => (
-                <tr key={u.username} className="border-t border-white/5"><td className="py-1">{u.username}</td><td>{u.display_name}</td><td>{u.department}</td><td>{u.office}</td><td>{u.groups.join(", ")}</td><td><Badge tone="slate">{u.source}</Badge></td></tr>
+                <tr key={u.username} className="border-t border-white/5"><td className="py-1"><button type="button" className="hover:underline" title="History" onClick={() => void showHistory(u.username)}>{u.username}</button></td><td>{u.display_name}</td><td>{u.department}</td><td>{u.office}</td><td>{u.groups.join(", ")}</td><td><Badge tone="slate">{u.source}</Badge></td></tr>
               ))}
             </tbody></table></div>
           ) : <Empty title={dir ? "No users" : "Loading..."} hint={dir ? "Import a CSV or sync LDAP to fill the directory." : undefined} />}
         </div>
       </Card>
+
+      {history ? (
+        <Card>
+          <CardHeader title={`History: ${history.user}`} hint="Department changes and the addresses this user was seen on." />
+          <div className="space-y-1 px-4 pb-4 text-xs text-slate-300">
+            {history.departments.map((d) => <p key={d.changed_at}>{new Date(d.changed_at).toLocaleString()}: {d.department || "(no department)"} {d.office}</p>)}
+            {history.sessions.map((s) => <p key={s.ip + s.started_at}>{new Date(s.started_at).toLocaleString()} to {s.ended_at ? new Date(s.ended_at).toLocaleString() : "now"}: {s.ip} {s.mac} ({s.source})</p>)}
+          </div>
+        </Card>
+      ) : null}
     </div>
   );
 }

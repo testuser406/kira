@@ -1,4 +1,5 @@
 mod config;
+mod identity;
 mod labeler;
 mod listener;
 mod metrics;
@@ -190,7 +191,9 @@ async fn main() -> Result<()> {
     let ip_labels = pipeline::IpLabels::default();
     labeler::spawn(store.clone(), ip_labels.clone(), cfg.ptr_lookup);
     let ip_users = pipeline::IpUsers::default();
-    labeler::spawn_ip_users(store.clone(), ip_users.clone());
+    let identity_ttl = identity::ttl_secs();
+    labeler::spawn_ip_users(store.clone(), ip_users.clone(), identity_ttl);
+    identity::spawn(store.clone(), ip_users.clone(), identity_ttl);
     let writer_task = tokio::spawn(writer::run(
         store.clone(),
         rx,

@@ -9,6 +9,7 @@
 
 pub mod classify;
 pub mod fortinet;
+pub mod identity;
 pub mod model;
 pub mod parse;
 pub mod vendors;
