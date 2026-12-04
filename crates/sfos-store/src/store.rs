@@ -171,6 +171,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0044_identity",
         include_str!("../migrations/0044_identity.sql"),
     ),
+    (
+        "0045_totp_lockout",
+        include_str!("../migrations/0045_totp_lockout.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).

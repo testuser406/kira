@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.29.0]
+
+### Security
+- Single sign-on now verifies the ID token signature (RS256/ES256) against the provider's published keys.
+- Two-factor sign-in (TOTP) for local accounts, set up from the Account dialog; administrators can reset it.
+  The TOTP secret is stored in the database, so protect database backups.
+- Accounts lock for 15 minutes after `LOGIN_LOCKOUT_ATTEMPTS` (10) failed sign-ins.
+- Audit log CSV export was already available (System page).
+- Limits: signature checks are tested against a mock provider, not a real tenant.
+
 ## [1.28.0]
 
 ### Added

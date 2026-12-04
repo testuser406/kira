@@ -454,6 +454,28 @@ def main():
     deps = [d["department"] for d in hist.get("departments", [])] if st == 200 else []
     check("department move is in the history", deps[:2] == ["IT", "Sales"], f"{st} {deps}")
 
+    # ---- two-factor sign-in (v1.29)
+    import base64, hashlib, hmac, struct
+    def totp(secret, step):
+        h = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), hashlib.sha1).digest()
+        o = h[19] & 15
+        return f"{(struct.unpack('>I', h[o:o + 4])[0] & 0x7fffffff) % 1000000:06d}"
+    cred = {"username": f"e2e-2fa-{int(time.time())}", "password": "two-factor-pass-123"}
+    admin.call("POST", "/api/v1/users", dict(cred, role="viewer"))
+    u = Client(a.api)
+    u.call("POST", "/api/v1/auth/login", cred)
+    st, su = u.call("POST", "/api/v1/auth/totp/setup", {"password": cred["password"]})
+    check("2fa setup returns a secret", st == 200 and su.get("secret"), f"{st} {su}")
+    if st == 200:
+        step = int(time.time()) // 30
+        check("2fa enables with a valid code", u.call("POST", "/api/v1/auth/totp/enable", {"code": totp(su["secret"], step)})[0] == 200)
+        st, r = Client(a.api).call("POST", "/api/v1/auth/login", cred)
+        check("password alone is not enough with 2fa", st == 401 and r.get("totp_required"), f"{st} {r}")
+        st, _ = Client(a.api).call("POST", "/api/v1/auth/login", dict(cred, code=totp(su["secret"], step + 1)))
+        check("2fa sign-in works", st == 200, str(st))
+        st, _ = Client(a.api).call("POST", "/api/v1/auth/login", dict(cred, code=totp(su["secret"], step + 1)))
+        check("a used 2fa code is refused", st == 401, str(st))
+
     # ---- rate limiting last (it would lock this IP out)
     if not a.skip_ratelimit:
         t = Client(a.api)

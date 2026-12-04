@@ -303,7 +303,7 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     let user = if state.auth.cfg.disabled {
         synthetic_admin()
     } else if let Some(token) = bearer {
-        if path.starts_with("/api/v1/tokens") {
+        if path.starts_with("/api/v1/tokens") || path.starts_with("/api/v1/auth/totp") {
             return json_error(StatusCode::FORBIDDEN, "API tokens cannot manage API tokens");
         }
         match state.store.token_user(&token_hash(&token)).await {
@@ -338,7 +338,9 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
         }
     };
     let read_only = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    let self_service = path == "/api/v1/auth/logout" || path == "/api/v1/auth/password";
+    let self_service = path == "/api/v1/auth/logout"
+        || path == "/api/v1/auth/password"
+        || path.starts_with("/api/v1/auth/totp");
     if user.role != "admin" && !self_service && (!read_only || path.starts_with("/api/v1/users")) {
         return json_error(StatusCode::FORBIDDEN, "administrator role required");
     }
@@ -386,6 +388,55 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
 pub struct LoginBody {
     username: String,
     password: String,
+    /// Two-factor code, for accounts that have it on.
+    #[serde(default)]
+    code: String,
+}
+
+/// Failed attempts that lock an account for 15 minutes (`LOGIN_LOCKOUT_ATTEMPTS`, 0 = off).
+fn lockout_attempts() -> i32 {
+    std::env::var("LOGIN_LOCKOUT_ATTEMPTS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(10)
+}
+
+async fn is_locked(state: &AppState, user: uuid::Uuid) -> anyhow::Result<bool> {
+    let client = state.store.pool().get().await?;
+    let row = client
+        .query_one(
+            "SELECT coalesce(locked_until > now(), false) FROM app_users WHERE id = $1",
+            &[&user],
+        )
+        .await?;
+    Ok(row.get(0))
+}
+
+async fn count_failure(state: &AppState, user: uuid::Uuid) -> anyhow::Result<()> {
+    let max = lockout_attempts();
+    if max > 0 {
+        let client = state.store.pool().get().await?;
+        client
+            .execute(
+                "UPDATE app_users SET failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END,
+                   locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + interval '15 minutes' ELSE locked_until END
+                 WHERE id = $1",
+                &[&user, &max],
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn clear_lockout(state: &AppState, user: uuid::Uuid) -> anyhow::Result<()> {
+    let client = state.store.pool().get().await?;
+    client
+        .execute(
+            "UPDATE app_users SET failed_logins = 0, locked_until = NULL WHERE id = $1",
+            &[&user],
+        )
+        .await?;
+    Ok(())
 }
 
 pub async fn login(
@@ -426,7 +477,18 @@ pub async fn login(
     let ok = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
         .await
         .unwrap_or(false);
-    let Some(user) = user.filter(|u| ok && !u.disabled) else {
+    // A locked account answers like a wrong password. Errors here fail closed.
+    let account = found.as_ref().map(|f| f.user.id);
+    let locked = match account {
+        Some(id) => is_locked(&state, id).await.unwrap_or(true),
+        None => false,
+    };
+    let Some(user) = user.filter(|u| ok && !u.disabled && !locked) else {
+        if let Some(id) = account.filter(|_| !locked) {
+            if let Err(err) = count_failure(&state, id).await {
+                tracing::error!(%err, "recording a failed login failed");
+            }
+        }
         state.auth.record_failure(&key);
         state.auth.record_failure(&ip);
         state
@@ -440,7 +502,50 @@ pub async fn login(
             .await;
         return json_error(StatusCode::UNAUTHORIZED, "invalid username or password");
     };
+    let second = async {
+        let (secret, enabled) = crate::totp::lookup(&state, user.id).await?;
+        if !enabled {
+            return anyhow::Ok(None);
+        }
+        if body.code.trim().is_empty() {
+            return Ok(Some(false));
+        }
+        if crate::totp::consume(&state, user.id, &secret, &body.code).await? {
+            return Ok(None);
+        }
+        count_failure(&state, user.id).await?;
+        Ok(Some(true))
+    };
+    match second.await {
+        Ok(None) => {}
+        Ok(Some(wrong)) => {
+            if wrong {
+                state.auth.record_failure(&key);
+                state.auth.record_failure(&ip);
+                state
+                    .store
+                    .audit(
+                        Some(&user.username),
+                        "login_failed",
+                        "bad two-factor code",
+                        Some(&ip),
+                    )
+                    .await;
+            }
+            let body = Json(
+                json!({"error": "enter the code from your authenticator app", "totp_required": true}),
+            );
+            return (StatusCode::UNAUTHORIZED, body).into_response();
+        }
+        Err(err) => {
+            tracing::error!(%err, "two-factor check failed");
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error");
+        }
+    }
     state.auth.clear_failures(&key);
+    if let Err(err) = clear_lockout(&state, user.id).await {
+        tracing::warn!(%err, "clearing the lockout failed");
+    }
 
     let token = new_token();
     let ttl = ChronoDuration::hours(state.auth.cfg.session_hours);
@@ -700,6 +805,9 @@ pub async fn reset_password(
     };
     match state.store.set_password(id, &hash).await {
         Ok(true) => {
+            if let Err(err) = clear_lockout(&state, id).await {
+                tracing::warn!(%err, "clearing the lockout failed");
+            }
             state
                 .store
                 .audit(

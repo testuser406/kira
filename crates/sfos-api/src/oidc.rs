@@ -103,6 +103,7 @@ pub struct Discovery {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
+    pub jwks_uri: String,
 }
 
 fn http() -> Result<reqwest::Client, String> {
@@ -131,10 +132,63 @@ pub async fn discover(cfg: &OidcConfig) -> Result<Discovery, String> {
         issuer: get("issuer")?,
         authorization_endpoint: get("authorization_endpoint")?,
         token_endpoint: get("token_endpoint")?,
+        jwks_uri: get("jwks_uri")?,
     })
 }
 
-/// Claims (payload) of a JWT, without verifying the signature.
+/// Verify the token signature (RS256 or ES256) against the provider's JSON Web Key Set.
+pub fn verify_signature(token: &str, jwks: &Value) -> Result<(), String> {
+    use ring::signature as sig;
+    let b64 = |s: &str| {
+        URL_SAFE_NO_PAD
+            .decode(s)
+            .map_err(|_| "malformed id_token or key".to_string())
+    };
+    let (signed, signature) = token.rsplit_once('.').ok_or("malformed id_token")?;
+    let header = signed.split('.').next().ok_or("malformed id_token")?;
+    let header: Value =
+        serde_json::from_slice(&b64(header)?).map_err(|_| "malformed id_token header")?;
+    let alg = header["alg"].as_str().unwrap_or("");
+    let kty = match alg {
+        "RS256" => "RSA",
+        "ES256" => "EC",
+        other => return Err(format!("unsupported id_token algorithm {other:?}")),
+    };
+    let signature = b64(signature)?;
+    let kid = header["kid"].as_str();
+    let ok = jwks["keys"]
+        .as_array()
+        .ok_or("the provider published no keys")?
+        .iter()
+        .filter(|k| k["kty"] == kty && k["use"] != "enc" && kid.is_none_or(|id| k["kid"] == id))
+        .any(|k| {
+            let part = |n: &str| k[n].as_str().and_then(|v| b64(v).ok());
+            if kty == "RSA" {
+                let (Some(n), Some(e)) = (part("n"), part("e")) else {
+                    return false;
+                };
+                sig::RsaPublicKeyComponents { n, e }
+                    .verify(
+                        &sig::RSA_PKCS1_2048_8192_SHA256,
+                        signed.as_bytes(),
+                        &signature,
+                    )
+                    .is_ok()
+            } else {
+                let (Some(x), Some(y)) = (part("x"), part("y")) else {
+                    return false;
+                };
+                let point = [vec![4u8], x, y].concat();
+                sig::UnparsedPublicKey::new(&sig::ECDSA_P256_SHA256_FIXED, point)
+                    .verify(signed.as_bytes(), &signature)
+                    .is_ok()
+            }
+        });
+    ok.then_some(())
+        .ok_or_else(|| "the id_token signature is not valid".to_string())
+}
+
+/// Claims (payload) of a JWT; the signature is checked separately by `verify_signature`.
 pub fn parse_id_token(token: &str) -> Result<Value, String> {
     let payload = token.split('.').nth(1).ok_or("malformed id_token")?;
     let bytes = URL_SAFE_NO_PAD
@@ -233,6 +287,15 @@ pub async fn exchange(
                 .unwrap_or("check the client id and secret")
         )
     })?;
+    let jwks: Value = http()?
+        .get(&d.jwks_uri)
+        .send()
+        .await
+        .map_err(|e| format!("key request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("bad key set: {e}"))?;
+    verify_signature(id_token, &jwks)?;
     parse_id_token(id_token)
 }
 
@@ -532,26 +595,61 @@ mod tests {
     }
 
     /// A mock identity provider on localhost: discovery plus a token endpoint.
+    /// An RS256 token signed with the test key, and the matching key set.
+    fn signed(claims: Value) -> (String, Value) {
+        use ring::signature::{KeyPair, RsaKeyPair, RSA_PKCS1_SHA256};
+        let pem = include_str!("../tests/fixtures/test_rsa_pkcs8.pem");
+        let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        let key = RsaKeyPair::from_pkcs8(&der).unwrap();
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"t1"}"#),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let mut sig = vec![0; key.public().modulus_len()];
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &ring::rand::SystemRandom::new(),
+            input.as_bytes(),
+            &mut sig,
+        )
+        .unwrap();
+        let public = ring::signature::RsaPublicKeyComponents::<Vec<u8>>::from(key.public_key());
+        let jwks = json!({"keys": [{"kty": "RSA", "kid": "t1", "n": URL_SAFE_NO_PAD.encode(public.n), "e": URL_SAFE_NO_PAD.encode(public.e)}]});
+        (format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig)), jwks)
+    }
+
     #[tokio::test]
     async fn discovery_and_code_exchange_against_a_mock_provider() {
         use axum::routing::{get, post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let b2 = base.clone();
-        let id_token = format!(
-            "h.{}.s",
-            URL_SAFE_NO_PAD.encode(json!({"iss": base, "aud": "kira", "exp": 4_000_000_000i64, "nonce": "nn", "email": "ann@school.org"}).to_string())
+        let (id_token, jwks) = signed(
+            json!({"iss": base, "aud": "kira", "exp": 4_000_000_000i64, "nonce": "nn", "email": "ann@school.org"}),
         );
+        // A changed payload or an unsigned token must be rejected.
+        assert!(verify_signature(&id_token, &jwks).is_ok());
+        let mut parts: Vec<&str> = id_token.split('.').collect();
+        let forged = URL_SAFE_NO_PAD.encode(r#"{"email":"mallory@school.org"}"#);
+        parts[1] = &forged;
+        assert!(verify_signature(&parts.join("."), &jwks).is_err());
+        let none = format!("{}.{forged}.", URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#));
+        assert!(verify_signature(&none, &jwks).is_err());
         let app = axum::Router::new()
             .route(
                 "/.well-known/openid-configuration",
                 get(move || {
                     let b = b2.clone();
                     async move {
-                        Json(json!({"issuer": b, "authorization_endpoint": format!("{b}/auth"), "token_endpoint": format!("{b}/token")}))
+                        Json(json!({"issuer": b, "authorization_endpoint": format!("{b}/auth"), "token_endpoint": format!("{b}/token"), "jwks_uri": format!("{b}/keys")}))
                     }
                 }),
             )
+            .route("/keys", get(move || async move { Json(jwks) }))
             .route(
                 "/token",
                 post(move |axum::Form(f): axum::Form<HashMap<String, String>>| {

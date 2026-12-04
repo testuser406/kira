@@ -18,6 +18,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 function Login({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sso, setSso] = useState<{ oidc: boolean; label?: string }>({ oidc: false });
@@ -30,10 +32,12 @@ function Login({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await call("POST", "/auth/login", { username, password });
+      await call("POST", "/auth/login", { username, password, code });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed");
+      const text = err instanceof Error ? err.message : "Sign-in failed";
+      if (text.includes("authenticator")) setNeedCode(true);
+      setError(text);
     } finally {
       setBusy(false);
     }
@@ -54,6 +58,12 @@ function Login({ onDone }: { onDone: () => void }) {
           Password
           <Input className="mt-1 w-full" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
+        {needCode && (
+          <label className="block text-xs text-slate-400">
+            Authenticator code
+            <Input className="mt-1 w-full" value={code} onChange={(e) => setCode(e.target.value)} />
+          </label>
+        )}
         {error && <p className="text-xs text-rose-300" role="alert">{error}</p>}
         <Button type="submit" className="w-full" disabled={busy || !username || !password}>
           {busy ? "Signing in…" : "Sign in"}
@@ -65,6 +75,40 @@ function Login({ onDone }: { onDone: () => void }) {
         )}
       </form>
     </div>
+  );
+}
+
+function TwoFactor({ run }: { run: (fn: () => Promise<unknown>, okText: string) => Promise<void> }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [secret, setSecret] = useState("");
+  const load = useCallback(() => call<{ enabled: boolean }>("GET", "/auth/totp").then((r) => setOn(r.enabled)).catch(() => setOn(null)), []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const act = (path: string, okText: string) =>
+    run(async () => {
+      const r = await call<{ secret?: string }>("POST", path, { password, code });
+      setSecret(r.secret ?? "");
+      setCode("");
+      await load();
+    }, okText);
+  if (on === null) return null;
+  return (
+    <section className="space-y-2">
+      <h3 className="font-medium text-slate-200">Two-factor sign-in ({on ? "on" : "off"})</h3>
+      <Input className="w-full" type="password" placeholder="Current password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      {secret && <p className="break-all">Add this key to your authenticator app, then enter its code: <code>{secret}</code></p>}
+      {(on || secret) && <Input className="w-full" placeholder="6 digit code" value={code} onChange={(e) => setCode(e.target.value)} />}
+      {on ? (
+        <Button variant="danger" onClick={() => void act("/auth/totp/disable", "Two-factor sign-in turned off")}>Turn off</Button>
+      ) : secret ? (
+        <Button onClick={() => void act("/auth/totp/enable", "Two-factor sign-in turned on")}>Confirm code</Button>
+      ) : (
+        <Button disabled={!password} onClick={() => void act("/auth/totp/setup", "Key created")}>Set up</Button>
+      )}
+    </section>
   );
 }
 
@@ -122,6 +166,8 @@ function Account({ me, onClose, onSignedOut }: { me: Me; onClose: () => void; on
               </section>
             )}
 
+            {!me.auth_disabled && <TwoFactor run={run} />}
+
             {me.role === "admin" && !me.auth_disabled && (
               <section className="space-y-2">
                 <h3 className="font-medium text-slate-200">Users</h3>
@@ -141,6 +187,9 @@ function Account({ me, onClose, onSignedOut }: { me: Me; onClose: () => void; on
                           }}
                         >
                           Reset
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => { if (window.confirm(`Turn off two-factor sign-in for ${u.username}?`)) void run(() => call("DELETE", `/users/${u.id}/totp`), "Two-factor sign-in reset"); }}>
+                          Reset 2FA
                         </Button>
                         {u.username !== me.username && (
                           <Button

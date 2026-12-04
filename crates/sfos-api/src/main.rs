@@ -25,6 +25,7 @@ mod summary;
 mod system;
 mod tls;
 mod tokens;
+mod totp;
 mod traffic;
 mod urls;
 mod watch;
@@ -423,6 +424,11 @@ async fn main() -> Result<()> {
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route("/api/v1/auth/password", post(auth::change_own_password))
+        .route("/api/v1/auth/totp", get(totp::status))
+        .route("/api/v1/auth/totp/setup", post(totp::setup))
+        .route("/api/v1/auth/totp/enable", post(totp::enable))
+        .route("/api/v1/auth/totp/disable", post(totp::disable))
+        .route("/api/v1/users/{id}/totp", delete(totp::reset))
         .route(
             "/api/v1/users",
             get(auth::list_users).post(auth::create_user),
