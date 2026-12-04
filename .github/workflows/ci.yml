@@ -145,6 +145,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'replay failed' }
             python scripts/e2e-check.py --api http://127.0.0.1:8080 --collector http://127.0.0.1:8081 --syslog 127.0.0.1:5514 --user admin --password ci-admin-password-123 --drop-noise conn_start,ip_spoof_broadcast
             if ($LASTEXITCODE -ne 0) { throw 'e2e checks failed' }
+            # Upgrade from a package, then roll back; Kira must answer after both.
+            New-Item -ItemType Directory -Force pkg\kira\target\release, pkg\kira\web, pkg\kira\scripts\windows | Out-Null
+            Copy-Item target\release\sfos-api.exe, target\release\sfos-ingest.exe pkg\kira\target\release
+            Copy-Item web\dist pkg\kira\web\dist -Recurse
+            Copy-Item scripts\windows\kira.ps1 pkg\kira\scripts\windows
+            Compress-Archive -Path pkg\kira -DestinationPath kira-ci.zip
+            function Wait-Api { foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8080/healthz | Out-Null; return } catch { Start-Sleep 2 } }; throw 'API did not come back' }
+            .\scripts\windows\kira.ps1 update -Package kira-ci.zip -Force
+            Wait-Api
+            .\scripts\windows\kira.ps1 rollback
+            Wait-Api
+            if (-not (Test-Path .runtime\logs\api.out.log.1)) { throw 'old log was not rotated' }
           } finally {
             .\scripts\windows\kira.ps1 stop
           }

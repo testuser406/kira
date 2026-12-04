@@ -14,7 +14,7 @@
    .\scripts\windows\kira.ps1 service    run Kira at boot as SYSTEM (admin shell; -Remove to undo)
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove)
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '')
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -101,12 +101,21 @@ function Stop-KiraProcess($name) {
     }
 }
 
+# Keep the logs of the last 5 starts (name.out.log.1 is the newest old one).
+function Move-OldLog($path) {
+    if (-not (Test-Path $path) -or (Get-Item $path).Length -eq 0) { return }
+    Remove-Item "$path.5" -Force -ErrorAction SilentlyContinue
+    foreach ($i in 4..1) { if (Test-Path "$path.$i") { Move-Item "$path.$i" "$path.$($i + 1)" -Force } }
+    Move-Item $path "$path.1" -Force
+}
+
 function Start-KiraProcess($name, $exe, $logBase) {
     $pidFile = Join-Path $Pids "$name.pid"
     if (Test-Path $pidFile) {
         $old = Get-Process -Id ([int](Get-Content $pidFile -Raw)) -ErrorAction SilentlyContinue
         if ($old -and $old.ProcessName -like 'sfos-*') { Write-Host "$name already running (PID $($old.Id))"; return }
     }
+    foreach ($kind in 'out', 'err') { Move-OldLog (Join-Path $Logs "$logBase.$kind.log") }
     # Windows refuses the same file for stdout and stderr, so each gets its own log.
     $p = Start-Process -FilePath $exe -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $Logs "$logBase.out.log") `
@@ -167,6 +176,7 @@ switch ($Command) {
             throw "Not built yet. Run '.\scripts\windows\kira.ps1 build' first."
         }
         New-Item -ItemType Directory -Force $Logs, $Pids | Out-Null
+        Get-ChildItem $Logs -Filter 'postgres-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -Skip 5 | Remove-Item -Force -ErrorAction SilentlyContinue
         $port = if ($cfg['PG_PORT']) { $cfg['PG_PORT'] } else { '55432' }
 
         # Everything in kira.env becomes an environment variable for the child processes.
@@ -406,28 +416,44 @@ switch ($Command) {
 
     'update' {
         $cur = Get-KiraVersion
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $hdr = @{ 'User-Agent' = 'kira-updater'; 'Accept' = 'application/vnd.github+json' }
-        try { $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases/latest' -Headers $hdr -TimeoutSec 30 }
-        catch { throw "Could not reach GitHub to look for updates: $($_.Exception.Message)" }
-        $latest = ($rel.tag_name -replace '^v', '')
-        Write-Host "Installed: $cur   Latest: $latest"
-        if ([version]$latest -le [version]$cur) { Write-Host 'Kira is up to date.' -ForegroundColor Green; break }
-        Write-Host "Update available: $cur -> $latest" -ForegroundColor Yellow
-        if ($Check) { Write-Host 'Run: .\scripts\windows\kira.ps1 update   to install it.'; break }
-        if ((Test-Path (Join-Path $Root '.git')) -and -not $Force) {
-            throw 'This folder is a git checkout. Update it with git pull and kira.ps1 build, or pass -Force to replace it with the release package.'
-        }
-        $asset = $rel.assets | Where-Object { $_.name -like '*windows-x64.zip' } | Select-Object -First 1
-        if (-not $asset) { throw 'The latest release has no Windows package.' }
-
         $work = Join-Path $Runtime 'update'
-        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force $work | Out-Null
-        $zip = Join-Path $work $asset.name
-        Write-Host "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB) ..." -ForegroundColor Cyan
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'kira-updater' } -UseBasicParsing -TimeoutSec 900
-        if ((Get-Item $zip).Length -ne $asset.size) { throw 'The download is incomplete (size mismatch). Nothing was changed; run update again.' }
+        if ($Package) {
+            # Offline install from a downloaded release zip.
+            if (-not (Test-Path $Package)) { throw "Package not found: $Package" }
+            $latest = 'from package'
+            $zip = (Resolve-Path $Package).Path
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $work | Out-Null
+        } else {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $hdr = @{ 'User-Agent' = 'kira-updater'; 'Accept' = 'application/vnd.github+json' }
+            try { $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases/latest' -Headers $hdr -TimeoutSec 30 }
+            catch { throw "Could not reach GitHub to look for updates: $($_.Exception.Message)" }
+            $latest = ($rel.tag_name -replace '^v', '')
+            Write-Host "Installed: $cur   Latest: $latest"
+            if ([version]$latest -le [version]$cur) { Write-Host 'Kira is up to date.' -ForegroundColor Green; break }
+            Write-Host "Update available: $cur -> $latest" -ForegroundColor Yellow
+            if ($Check) { Write-Host 'Run: .\scripts\windows\kira.ps1 update   to install it.'; break }
+            if ((Test-Path (Join-Path $Root '.git')) -and -not $Force) {
+                throw 'This folder is a git checkout. Update it with git pull and kira.ps1 build, or pass -Force to replace it with the release package.'
+            }
+            $asset = $rel.assets | Where-Object { $_.name -like '*windows-x64.zip' } | Select-Object -First 1
+            if (-not $asset) { throw 'The latest release has no Windows package.' }
+
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $work | Out-Null
+            $zip = Join-Path $work $asset.name
+            Write-Host "Downloading $($asset.name) ($([math]::Round($asset.size / 1MB, 1)) MB) ..." -ForegroundColor Cyan
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'kira-updater' } -UseBasicParsing -TimeoutSec 900
+            if ((Get-Item $zip).Length -ne $asset.size) { throw 'The download is incomplete (size mismatch). Nothing was changed; run update again.' }
+            $sumAsset = $rel.assets | Where-Object { $_.name -eq "$($asset.name).sha256" } | Select-Object -First 1
+            if ($sumAsset) {
+                $sumFile = Join-Path $work $sumAsset.name
+                Invoke-WebRequest -Uri $sumAsset.browser_download_url -OutFile $sumFile -Headers @{ 'User-Agent' = 'kira-updater' } -UseBasicParsing -TimeoutSec 60
+                $want = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0]
+                if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $want) { throw 'The download does not match its published checksum. Nothing was changed.' }
+            }
+        }
         Expand-Archive -Path $zip -DestinationPath $work -Force
         $pkg = Get-ChildItem $work -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'target\release\sfos-api.exe') } | Select-Object -First 1
         if (-not $pkg) { throw 'The package has an unexpected layout. Nothing was changed.' }
@@ -451,7 +477,8 @@ switch ($Command) {
         # Keep the old program files so a bad release can be undone by copying them back.
         $prev = Join-Path $Runtime 'previous'
         Remove-Item $prev -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force (Join-Path $prev 'target\release'), (Join-Path $prev 'web') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $prev 'target\release'), (Join-Path $prev 'web'), (Join-Path $prev 'scripts') | Out-Null
+        Copy-Item $PSCommandPath (Join-Path $prev 'scripts\kira.ps1') -Force
         foreach ($f in 'sfos-api.exe', 'sfos-ingest.exe') {
             $old = Join-Path $Root "target\release\$f"
             if (Test-Path $old) { Copy-Item $old (Join-Path $prev 'target\release') -Force }
@@ -487,6 +514,24 @@ switch ($Command) {
             Write-Host 'Kira was not running; start it with: .\scripts\windows\kira.ps1 start'
         }
     }
+    'rollback' {
+        # Put back the program files saved by the last update. The database is kept: restore a backup separately if needed.
+        $prev = Join-Path $Runtime 'previous'
+        if (-not (Test-Path (Join-Path $prev 'target\release\sfos-api.exe'))) { throw 'There is no previous version to go back to.' }
+        $wasRunning = [bool](Get-Process -Name 'sfos-api' -ErrorAction SilentlyContinue)
+        & $PSCommandPath stop
+        Start-Sleep -Seconds 2
+        Copy-Item (Join-Path $prev 'target\release\*.exe') (Join-Path $Root 'target\release') -Force
+        if (Test-Path (Join-Path $prev 'web\dist')) {
+            Remove-Item (Join-Path $Root 'web\dist') -Recurse -Force -ErrorAction SilentlyContinue
+            Copy-Item (Join-Path $prev 'web\dist') (Join-Path $Root 'web\dist') -Recurse
+        }
+        $oldScript = Join-Path $prev 'scripts\kira.ps1'
+        if (Test-Path $oldScript) { Copy-Item $oldScript (Join-Path $Root 'scripts\windows\kira.ps1') -Force }
+        Write-Host 'Previous version restored.' -ForegroundColor Green
+        if ($wasRunning) { & (Join-Path $Root 'scripts\windows\kira.ps1') start }
+    }
+
     'autostart' {
         $script = Join-Path $PSScriptRoot 'kira.ps1'
         $action = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" start"

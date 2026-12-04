@@ -72,6 +72,8 @@ jobs:
           Copy-Item kira.env.example, README.md, CHANGELOG.md "$d"
           Copy-Item docs "$d\docs" -Recurse
           Compress-Archive -Path "$d" -DestinationPath "dist\$name.zip"
+          $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content "dist\$name.zip.sha256"
           "ZIP=dist\$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Release notes from CHANGELOG
         shell: pwsh
@@ -91,4 +93,4 @@ jobs:
         run: |
           $tag = "v${{ needs.detect.outputs.version }}"
           $extra = @(); if ($tag -match '-') { $extra += '--prerelease' }
-          gh release create $tag $env:ZIP --target "${{ github.sha }}" --title "Kira $tag" --notes-file notes.md @extra
+          gh release create $tag $env:ZIP "$($env:ZIP).sha256" --target "${{ github.sha }}" --title "Kira $tag" --notes-file notes.md @extra
