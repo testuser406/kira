@@ -4,7 +4,7 @@ Self-hosted Sophos Firewall log reporter, aiming past Fastvue Reporter. Repo: gi
 The owner writes Roman Urdu/English; reply in the same mix, short, and token-efficient (no long recaps, don't re-read old chat or whole files).
 
 ## Stack
-- Rust workspace: `sfos-core` (parser, webextract), `sfos-store` (Postgres, migrations 0001-0043 registered in `src/store.rs`), `sfos-ingest` (UDP/TCP syslog collector, writer, spill, metrics, maintenance), `sfos-api` (axum 0.8: reports, live, productivity, alerts, settings, share, search/investigate, system health, /metrics).
+- Rust workspace: `sfos-core` (parser, webextract), `sfos-store` (Postgres, migrations 0001-0047 registered in `src/store.rs`), `sfos-ingest` (UDP/TCP syslog collector, writer, spill, metrics, maintenance), `sfos-api` (axum 0.8: reports, live, productivity, alerts, settings, share, search/investigate, system health, /metrics).
 - Web: `web/` React 19 + TS + Tailwind 4 + Recharts + Vite. Shell in `components/Shell.tsx` (sidebar nav, hash routing `#/page`), pages lazy-loaded from `App.tsx`.
 - Data layers: raw `events` (hourly partitions, ~6 h) -> `minute_rollups` (7 d) -> `hourly_activity` (400 d). Reports/search read the rollups. Summary engine in `sfos-api/src/summary.rs` renders JSON, CSV, XLSX, PDF.
 - Windows native deployment (no Docker): `scripts/windows/kira.ps1` (build/init/start/stop/status/doctor [-Fix]/backup/restore/firewall/autostart), config `kira.env`. Dashboard :8080, syslog UDP/TCP :5514, collector metrics :8081.
@@ -19,8 +19,8 @@ The owner writes Roman Urdu/English; reply in the same mix, short, and token-eff
 Live per-minute dashboards, productivity/Site Clean/browse time, 13 report types with deltas, searches/YouTube, alerts + e-mail/webhook delivery (json/text/zulip/slack/teams), privacy masking, audit log, spill-to-disk, Prometheus metrics, share links, hardening, enterprise UI shell, XLSX export, global search (Enter-to-search, dictionary fast path) + user timeline, keyset-paged traffic log, security analytics (anomalies, brute force, port scan, threat intel, v1.5), guided custom-report builder + seeded custom reports (v1.6), non-DPI traffic classification (`sfos-core/src/classify.rs`, `ip_labels`, ASN via Team Cymru DNS, Destinations page, `traffic_categories` rollup, v1.6-1.12), API tokens (v1.7), Firewalls & Users page with DB-managed sources and per-user firewall limits (v1.8), watchlists + devices by MAC (v1.9), disk-space warnings (v1.10), built-in HTTPS `TLS_ADDR` (v1.11), `kira.ps1 update` (v1.13), safeguarding keywords + risk score (v1.15-16), directory sync LDAP/Entra/Google/CSV (v1.17-18), URL archive + Wi-Fi IP map (v1.19), report polish (v1.20), roles + OIDC SSO (v1.21), report cache + `kira.ps1 service` (v1.22), archive-before-delete `ARCHIVE_DIR` + HA standby `HA_STANDBY` (v1.23). FortiGate (v1.24), Palo Alto/pfSense/Cisco ASA adapters (v1.25, `sfos-core/src/fortinet.rs` + `vendors.rs`), e-mail/chat usage from M365/Google (v1.26, `sfos-api/src/collab.rs`). Migrations now up to 0043.
 
 ## Next (see the "Status & Next Map" tab of the Kira Release Roadmap doc)
-- v1.27 Fastvue side-by-side validation + real-log fixtures; v1.28 identity depth (logon events, DHCP/RADIUS); v1.29 OIDC JWKS + 2FA; v1.30 Windows installer; v1.31+ collab/reporting/scale; v2.0 parity gate.
-- Untested on live systems: Entra/Google/OIDC/M365 usage flows, `kira.ps1 service`, vendor adapters (sample lines only).
+- v1.27-1.33 shipped (see CHANGELOG, migrations up to 0047). v2.0 waits on `docs/v2-parity-gate.md` and owner sign-off.
+- Release runs share a concurrency group: wait for one to finish before pushing the next version bump.
 
 ## Known facts / gotchas
 - Windows UDP "Receive Errors" is a cumulative system-wide counter: only deltas matter.
