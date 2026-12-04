@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.32.0]
+
+### Added
+- Branded PDF summary reports: `REPORT_BRAND_NAME`, `REPORT_BRAND_COLOR`, `REPORT_LOGO_JPEG`.
+- Per-recipient scoping for scheduled department and safeguarding reports: schedule filter
+  `"recipient_departments": {"head@school.org": "Science"}` sends each address only their department.
+  Set through the API; there is no form for it yet.
+- Not delivered from the plan: report templates per role.
+
 ## [1.31.0]
 
 ### Added

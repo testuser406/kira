@@ -1,6 +1,7 @@
 mod alerts;
 mod api;
 mod auth;
+mod branding;
 mod collab;
 mod directory;
 /// Database tests share one Postgres; creating partitions concurrently races, so they take turns.

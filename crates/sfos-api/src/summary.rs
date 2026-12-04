@@ -1433,7 +1433,6 @@ pub fn render_csv(s: &Summary) -> Vec<u8> {
 type Rgb = (f64, f64, f64);
 const INK: Rgb = (0.10, 0.13, 0.20);
 const MUTED: Rgb = (0.42, 0.46, 0.53);
-const ACCENT: Rgb = (0.05, 0.55, 0.85);
 const PALETTE: [Rgb; 4] = [
     (0.05, 0.55, 0.85),
     (0.93, 0.35, 0.40),
@@ -1446,6 +1445,7 @@ const TOP: f64 = 750.0;
 const BOTTOM: f64 = 52.0;
 
 struct Pdf {
+    accent: Rgb,
     pages: Vec<String>,
     y: f64,
 }
@@ -1453,6 +1453,7 @@ struct Pdf {
 impl Pdf {
     fn new() -> Self {
         Pdf {
+            accent: crate::branding::Brand::default().accent,
             pages: vec![String::new()],
             y: TOP,
         }
@@ -1501,7 +1502,7 @@ fn pdf_kpis(p: &mut Pdf, kpis: &[Kpi]) {
         for (i, k) in chunk.iter().enumerate() {
             let x = LEFT + i as f64 * (w + 9.0);
             p.rect(x, top - 42.0, w, 42.0, (0.95, 0.96, 0.98));
-            p.rect(x, top - 42.0, 3.0, 42.0, ACCENT);
+            p.rect(x, top - 42.0, 3.0, 42.0, p.accent);
             p.text(1, 7.5, x + 10.0, top - 14.0, &k.label.to_uppercase(), MUTED);
             if let Some(d) = k.delta {
                 let txt = if k.unit == "percent" {
@@ -1631,7 +1632,7 @@ fn pdf_table(p: &mut Pdf, sec: &Section) {
                 p.y - 8.0,
                 (v / max) * (bar_w - 8.0),
                 5.0,
-                ACCENT,
+                p.accent,
             );
         }
         for (k, i) in nums.iter().enumerate() {
@@ -1649,7 +1650,12 @@ fn pdf_table(p: &mut Pdf, sec: &Section) {
 }
 
 pub fn render_pdf(s: &Summary) -> Vec<u8> {
+    render_branded_pdf(s, &crate::branding::from_env())
+}
+
+fn render_branded_pdf(s: &Summary, brand: &crate::branding::Brand) -> Vec<u8> {
     let mut p = Pdf::new();
+    p.accent = brand.accent;
     p.rect(0.0, 722.0, 612.0, 70.0, (0.08, 0.12, 0.20));
     p.text(2, 20.0, LEFT, 760.0, &s.title, (1.0, 1.0, 1.0));
     p.text(
@@ -1666,6 +1672,21 @@ pub fn render_pdf(s: &Summary) -> Vec<u8> {
         ),
         (0.75, 0.82, 0.92),
     );
+    p.rect(0.0, 718.0, 612.0, 4.0, brand.accent);
+    if let Some(logo) = &brand.logo {
+        // Fit inside 120 x 40 points at the right of the header band.
+        let scale = (120.0 / f64::from(logo.width)).min(40.0 / f64::from(logo.height));
+        let (w, h) = (
+            f64::from(logo.width) * scale,
+            f64::from(logo.height) * scale,
+        );
+        let draw = format!(
+            "q {w:.1} 0 0 {h:.1} {:.1} {:.1} cm /Logo Do Q\n",
+            RIGHT - w,
+            757.0 - h / 2.0
+        );
+        p.page().push_str(&draw);
+    }
     p.y = 706.0;
     pdf_kpis(&mut p, &s.kpis);
     for sec in &s.sections {
@@ -1695,7 +1716,8 @@ pub fn render_pdf(s: &Summary) -> Vec<u8> {
     let total = p.pages.len();
     for (i, page) in p.pages.iter_mut().enumerate() {
         let footer = format!(
-            "Kira summary report  |  generated {}  |  page {} of {}",
+            "{} summary report  |  generated {}  |  page {} of {}",
+            brand.name,
             s.generated.format("%Y-%m-%d %H:%M UTC"),
             i + 1,
             total
@@ -1705,10 +1727,10 @@ pub fn render_pdf(s: &Summary) -> Vec<u8> {
             "BT /F1 7.5 Tf 0.42 0.46 0.53 rg {LEFT} 28 Td ({t}) Tj ET\n"
         ));
     }
-    assemble(&p.pages)
+    assemble(&p.pages, brand.logo.as_ref())
 }
 
-fn assemble(pages: &[String]) -> Vec<u8> {
+fn assemble(pages: &[String], logo: Option<&crate::branding::Logo>) -> Vec<u8> {
     let n = pages.len();
     let mut objs: Vec<Vec<u8>> = vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()];
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 6 + i * 2)).collect();
@@ -1722,12 +1744,31 @@ fn assemble(pages: &[String]) -> Vec<u8> {
             .to_vec(),
     );
     objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_vec());
+    // The logo, if any, is the object after the last page.
+    let image = logo.map_or(String::new(), |_| {
+        format!(" /XObject << /Logo {} 0 R >>", 6 + n * 2)
+    });
     for (i, content) in pages.iter().enumerate() {
-        objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {} 0 R >>", 7 + i * 2).into_bytes());
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>{image} >> /Contents {} 0 R >>", 7 + i * 2).into_bytes());
         let mut st = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
         st.extend_from_slice(content.as_bytes());
         st.extend_from_slice(b"endstream");
         objs.push(st);
+    }
+    if let Some(l) = logo {
+        let space = if l.components == 1 {
+            "DeviceGray"
+        } else {
+            "DeviceRGB"
+        };
+        let mut o = format!(
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /{space} /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            l.width, l.height, l.jpeg.len()
+        )
+        .into_bytes();
+        o.extend_from_slice(&l.jpeg);
+        o.extend_from_slice(b"\nendstream");
+        objs.push(o);
     }
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offs = Vec::new();
@@ -2165,6 +2206,22 @@ mod tests {
             .collect();
         let t = std::time::Instant::now();
         let pdf = render_pdf(&s);
+        let brand = crate::branding::Brand {
+            name: "Acme School".into(),
+            accent: (1.0, 0.0, 0.0),
+            logo: Some(crate::branding::Logo {
+                jpeg: vec![0xff, 0xd8],
+                width: 80,
+                height: 20,
+                components: 3,
+            }),
+        };
+        let branded = String::from_utf8_lossy(&render_branded_pdf(&s, &brand)).into_owned();
+        assert!(
+            branded.contains("Acme School summary report")
+                && branded.contains("/Logo Do")
+                && branded.contains("1.00 0.00 0.00 rg")
+        );
         assert!(pdf.starts_with(b"%PDF"));
         assert!(t.elapsed().as_secs() < 20);
     }

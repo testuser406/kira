@@ -2588,7 +2588,98 @@ pub async fn generate_report_on_demand(
         .map_err(|e| ApiError::internal(anyhow::anyhow!("failed to build response: {e}")))
 }
 
+/// `filters.recipient_departments` (address -> department): one copy per recipient, limited to their
+/// department. Anyone not listed gets nothing, so a typo cannot leak the whole organisation.
+fn scoped_schedules(schedule: &ReportSchedule) -> Result<Option<Vec<ReportSchedule>>, String> {
+    let Some(map) = schedule.filters.get("recipient_departments") else {
+        return Ok(None);
+    };
+    if !matches!(
+        schedule.report_subtype.as_deref(),
+        Some("department" | "safeguarding")
+    ) {
+        return Err(
+            "recipient_departments works with the department and safeguarding reports only".into(),
+        );
+    }
+    let map = map
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or("recipient_departments must map addresses to departments")?;
+    let mut out = Vec::new();
+    for (address, department) in map {
+        let department = department.as_str().map(str::trim).filter(|d| !d.is_empty());
+        let department = department.ok_or_else(|| format!("no department for {address}"))?;
+        let mut s = schedule.clone();
+        if let Some(f) = s.filters.as_object_mut() {
+            f.remove("recipient_departments");
+            f.insert("department".into(), department.into());
+        }
+        s.name = format!(
+            "{} - {}",
+            schedule.name,
+            department.replace(['/', '\\'], "_")
+        );
+        s.recipients = serde_json::json!([address]);
+        out.push(s);
+    }
+    Ok(Some(out))
+}
+
 pub async fn generate_and_send_report(
+    state: &AppState,
+    schedule: &ReportSchedule,
+    now: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    match scoped_schedules(schedule).map_err(ApiError::bad_request)? {
+        None => send_one_report(state, schedule, now).await,
+        Some(copies) => {
+            for copy in &copies {
+                send_one_report(state, copy, now).await?;
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn each_recipient_gets_only_their_department() {
+        let mut s = ReportSchedule {
+            id: Uuid::nil(),
+            tenant_id: Uuid::nil(),
+            name: "Weekly".into(),
+            description: None,
+            cron_schedule: "0 0 8 * * Mon".into(),
+            format: "pdf".into(),
+            recipients: serde_json::json!(["boss@x.test"]),
+            filters: serde_json::json!({"recipient_departments": {"a@x.test": "Sales", "b@x.test": "IT"}}),
+            enabled: true,
+            last_run: None,
+            next_run: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            report_type: "scheduled".into(),
+            report_subtype: Some("department".into()),
+        };
+        let copies = scoped_schedules(&s).unwrap().unwrap();
+        assert_eq!(copies.len(), 2);
+        assert_eq!(copies[0].recipients, serde_json::json!(["a@x.test"]));
+        assert_eq!(
+            copies[0].filters,
+            serde_json::json!({"department": "Sales"})
+        );
+        s.report_subtype = Some("executive".into());
+        assert!(scoped_schedules(&s).is_err());
+        s.filters = serde_json::json!({});
+        assert!(scoped_schedules(&s).unwrap().is_none());
+    }
+}
+
+async fn send_one_report(
     state: &AppState,
     schedule: &ReportSchedule,
     now: DateTime<Utc>,
