@@ -31,6 +31,29 @@ async fn main() -> Result<()> {
         .init();
 
     let cfg = Config::from_env()?;
+
+    // `sfos-ingest restore-archive <file.csv.gz>...` loads archived history back, then exits.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("restore-archive") {
+        anyhow::ensure!(
+            args.len() > 1,
+            "usage: sfos-ingest restore-archive <file.csv.gz>..."
+        );
+        let store = Store::connect_with_password(
+            &cfg.database_url,
+            cfg.database_password.as_deref(),
+            cfg.db_pool_size,
+        )?;
+        store.migrate().await.context("database migration failed")?;
+        for file in &args[1..] {
+            let rows = store
+                .restore_hourly_archive(std::path::Path::new(file))
+                .await
+                .with_context(|| file.clone())?;
+            tracing::info!(%file, rows, "restored");
+        }
+        return Ok(());
+    }
     tracing::info!(
         udp = %cfg.udp_addr,
         tcp = %cfg.tcp_addr,

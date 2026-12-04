@@ -225,6 +225,48 @@ pub async fn set_user_tenants(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct HistoryBody {
+    /// Days of hourly history to keep (30-3650); null = the default of 400.
+    pub days: Option<i32>,
+}
+
+/// PUT /api/v1/firewalls/{slug}/history (admin)
+pub async fn set_history(
+    axum::extract::State(state): axum::extract::State<crate::api::AppState>,
+    axum::Extension(cu): axum::Extension<crate::auth::CurrentUser>,
+    axum::extract::Path(slug): axum::extract::Path<String>,
+    axum::Json(body): axum::Json<HistoryBody>,
+) -> Result<axum::Json<serde_json::Value>, crate::api::ApiError> {
+    if body.days.is_some_and(|d| !(30..=3650).contains(&d)) {
+        return Err(crate::api::ApiError::bad_request(
+            "days must be between 30 and 3650",
+        ));
+    }
+    let client = state.store.pool().get().await?;
+    let n = client
+        .execute(
+            "UPDATE tenants SET history_days = $2 WHERE slug = $1",
+            &[&slug, &body.days],
+        )
+        .await?;
+    if n == 0 {
+        return Err(crate::api::ApiError::not_found("firewall not found"));
+    }
+    state
+        .store
+        .audit(
+            Some(&cu.0.username),
+            "history_days",
+            &format!("{slug}: {:?}", body.days),
+            None,
+        )
+        .await;
+    Ok(axum::Json(
+        serde_json::json!({ "slug": slug, "days": body.days }),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

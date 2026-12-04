@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.33.0]
+
+### Added
+- History length per firewall: `PUT /api/v1/firewalls/{slug}/history` with `{"days": 30-3650}` (default stays 400).
+- `sfos-ingest restore-archive <file.csv.gz>` loads archived hourly history back (tested round trip).
+- `scripts/soak-test.py`. In a 2 vCPU Linux sandbox, 600,000 sample lines at 10,000/s over one TCP connection for
+  60 s were all stored. This is a short run, not a long soak on production hardware or Windows.
+- Not delivered from the plan: multi-collector (active/active) ingest and Parquet/S3 archive targets.
+
 ## [1.32.0]
 
 ### Added

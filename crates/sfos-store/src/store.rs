@@ -179,6 +179,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0046_collab_alert",
         include_str!("../migrations/0046_collab_alert.sql"),
     ),
+    (
+        "0047_history_days",
+        include_str!("../migrations/0047_history_days.sql"),
+    ),
 ];
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).
@@ -1182,7 +1186,8 @@ impl Store {
         use std::io::Write;
         const LIMIT: i64 = 50_000;
         std::fs::create_dir_all(dir)?;
-        let cutoff = Utc::now() - chrono::Duration::days(days);
+        let now = Utc::now();
+        let default_days = days as i32;
         let client = self.pool.get().await?;
         let mut total = 0u64;
         for part in 0..1000 {
@@ -1191,9 +1196,9 @@ impl Store {
                     "SELECT t.slug, h.hour, h.dimension, h.key, h.events, h.allowed, h.blocked,
                             h.bytes_up, h.bytes_down, h.minutes
                      FROM hourly_activity h JOIN tenants t ON t.id = h.tenant_id
-                     WHERE h.hour < $1
+                     WHERE h.hour < $1::timestamptz - make_interval(days => coalesce(t.history_days, $3))
                      ORDER BY h.hour LIMIT $2",
-                    &[&cutoff, &LIMIT],
+                    &[&now, &LIMIT, &default_days],
                 )
                 .await?;
             if rows.is_empty() {
@@ -1243,10 +1248,14 @@ impl Store {
             let upto = if rows.len() as i64 == LIMIT {
                 last
             } else {
-                cutoff
+                now
             };
             total += client
-                .execute("DELETE FROM hourly_activity WHERE hour < $1", &[&upto])
+                .execute(
+                    "DELETE FROM hourly_activity h USING tenants t WHERE t.id = h.tenant_id AND h.hour < $1
+                     AND h.hour < $2::timestamptz - make_interval(days => coalesce(t.history_days, $3))",
+                    &[&upto, &now, &default_days],
+                )
                 .await?;
             if rows.len() as i64 != LIMIT {
                 break;
@@ -1270,10 +1279,53 @@ impl Store {
             .await?;
         Ok(client
             .execute(
-                "DELETE FROM hourly_activity WHERE hour < now() - interval '400 days'",
+                "DELETE FROM hourly_activity h USING tenants t WHERE t.id = h.tenant_id
+                 AND h.hour < now() - make_interval(days => coalesce(t.history_days, 400))",
                 &[],
             )
             .await?)
+    }
+
+    /// Load a `hourly_activity_*.csv.gz` archive back. Existing rows are kept. Fails, changing nothing, when
+    /// a row is older than its firewall's history limit (the next maintenance pass would delete it again).
+    pub async fn restore_hourly_archive(&self, path: &std::path::Path) -> Result<u64> {
+        use futures_util::SinkExt;
+        use std::io::Read;
+        let mut csv = Vec::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(path)?).read_to_end(&mut csv)?;
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        tx.batch_execute(
+            "CREATE TEMP TABLE restore_hourly (tenant text, hour timestamptz, dimension text, key text, events bigint,
+               allowed bigint, blocked bigint, bytes_up bigint, bytes_down bigint, minutes bigint) ON COMMIT DROP",
+        )
+        .await?;
+        let sink = tx
+            .copy_in("COPY restore_hourly FROM STDIN WITH (FORMAT csv, HEADER true)")
+            .await?;
+        let mut sink = std::pin::pin!(sink);
+        sink.send(bytes::Bytes::from(csv)).await?;
+        sink.as_mut().finish().await?;
+        let expired: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM restore_hourly r JOIN tenants t ON t.slug = r.tenant
+                 WHERE r.hour < now() - make_interval(days => coalesce(t.history_days, 400))",
+                &[],
+            )
+            .await?
+            .get(0);
+        anyhow::ensure!(expired == 0, "{expired} rows are older than the history limit; raise the firewall's history days first");
+        let restored = tx
+            .execute(
+                "INSERT INTO hourly_activity (tenant_id, hour, dimension, key, events, allowed, blocked, bytes_up, bytes_down, minutes)
+                 SELECT t.id, r.hour, r.dimension, r.key, r.events, r.allowed, r.blocked, r.bytes_up, r.bytes_down, r.minutes
+                 FROM restore_hourly r JOIN tenants t ON t.slug = r.tenant
+                 ON CONFLICT DO NOTHING",
+                &[],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(restored)
     }
 
     pub async fn drop_old_device_activity(&self) -> Result<u64> {

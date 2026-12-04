@@ -276,6 +276,10 @@ async fn main() -> Result<()> {
         )
         .route("/api/v1/firewalls/{slug}", put(firewalls::rename))
         .route(
+            "/api/v1/firewalls/{slug}/history",
+            put(firewalls::set_history),
+        )
+        .route(
             "/api/v1/firewalls/{slug}/sources",
             post(firewalls::add_source),
         )

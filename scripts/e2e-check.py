@@ -476,6 +476,10 @@ def main():
         st, _ = Client(a.api).call("POST", "/api/v1/auth/login", dict(cred, code=totp(su["secret"], step + 1)))
         check("a used 2fa code is refused", st == 401, str(st))
 
+    # ---- per firewall history (v1.33)
+    check("unknown firewall history is 404", admin.call("PUT", "/api/v1/firewalls/no-such-fw/history", {"days": 90})[0] == 404)
+    check("history days are bounded", admin.call("PUT", "/api/v1/firewalls/no-such-fw/history", {"days": 5})[0] == 400)
+
     # ---- rate limiting last (it would lock this IP out)
     if not a.skip_ratelimit:
         t = Client(a.api)
