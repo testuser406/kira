@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.31.0]
+
+### Added
+- Alert condition "Unusual e-mail / chat volume": fires when a user sends more than N times their 14-day daily average
+  (needs 3 days of history and 50 messages). Tested with made-up data, not a live tenant.
+- Not delivered from the plan: Google Chat/Meet activity and M365 mail flow by external domain (no test tenant to
+  confirm the APIs provide them).
+
 ## [1.30.0]
 
 ### Added

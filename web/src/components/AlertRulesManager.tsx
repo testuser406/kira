@@ -17,6 +17,7 @@ const CONDITION_TYPES = [
   { value: "watchlist", label: "Watchlist hit (min findings/hour)" },
   { value: "safeguarding", label: "Safeguarding hit (min findings/hour)" },
   { value: "disk_low", label: "Low disk space (alert below % free)" },
+  { value: "collab_spike", label: "Unusual e-mail / chat volume (times the user's average)" },
 ] as const;
 
 const HINTS: Record<string, string> = {

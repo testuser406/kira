@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{send_email, ApiError, AppState};
 
-pub const CONDITIONS: [&str; 13] = [
+pub const CONDITIONS: [&str; 14] = [
     "threat",
     "blocked_category",
     "large_transfer",
@@ -24,7 +24,27 @@ pub const CONDITIONS: [&str; 13] = [
     "watchlist",
     "disk_low",
     "safeguarding",
+    "collab_spike",
 ];
+
+/// Users whose sent e-mail + chat on the newest report day exceeds `factor` times their average of the
+/// previous 14 days (at least 3 days of history and 50 messages, so quiet accounts do not alert).
+async fn collab_spikes(client: &deadpool_postgres::Client, factor: i64) -> Result<i64, ApiError> {
+    let row = client
+        .query_one(
+            "WITH daily AS (
+                SELECT day, username, sum(emails_sent + chat_messages)::bigint AS n FROM collab_activity
+                WHERE day >= (SELECT max(day) FROM collab_activity) - 14 GROUP BY day, username
+             ), latest AS (SELECT max(day) AS day FROM daily)
+             SELECT count(*)::bigint FROM daily c JOIN latest l ON c.day = l.day
+             JOIN LATERAL (SELECT avg(n)::float8 AS mean, count(*) AS days FROM daily p
+                           WHERE p.username = c.username AND p.day < l.day) b ON true
+             WHERE b.days >= 3 AND c.n >= 50 AND c.n > b.mean * $1::bigint",
+            &[&factor],
+        )
+        .await?;
+    Ok(row.get(0))
+}
 
 /// Returns a message when the rule's condition holds right now.
 pub async fn check(
@@ -56,6 +76,14 @@ pub async fn check(
                         d.mount
                     )
                 })
+            })
+        }
+        // Threshold = times the user's own daily average. No names: the E-mail & Chat page shows them (and masks).
+        "collab_spike" => {
+            let factor = num(&rule.threshold, 3).max(2);
+            let n = collab_spikes(client, factor).await?;
+            (n > 0).then(|| {
+                format!("{n} user(s) sent more than {factor}x their usual e-mail and chat volume on the latest report day (see E-mail & Chat)")
             })
         }
         "threat" => {
@@ -378,6 +406,36 @@ pub async fn test_rule(
 #[cfg(test)]
 mod webhook_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn collaboration_spike_is_detected() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let _guard = crate::DB_LOCK.lock().await;
+        let store = sfos_store::Store::connect(&url, 2).expect("connect");
+        store.migrate().await.expect("migrate");
+        let client = store.pool().get().await.expect("client");
+        client
+            .execute("DELETE FROM collab_activity", &[])
+            .await
+            .expect("clean");
+        client
+            .execute(
+                "INSERT INTO collab_activity (day, source, username, emails_sent)
+                 SELECT current_date - d, 'm365', u, CASE WHEN d = 0 AND u = 'spiker' THEN 400 ELSE 20 END
+                 FROM generate_series(0, 5) d, unnest(ARRAY['spiker', 'steady']) u",
+                &[],
+            )
+            .await
+            .expect("seed");
+        assert_eq!(collab_spikes(&client, 3).await.expect("query"), 1);
+        assert_eq!(collab_spikes(&client, 50).await.expect("query"), 0);
+        client
+            .execute("DELETE FROM collab_activity", &[])
+            .await
+            .expect("clean");
+    }
 
     #[test]
     fn webhook_formats() {
