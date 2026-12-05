@@ -4,7 +4,20 @@ import type { ReportResult, ReportScheduleResponse, CreateReportSchedule } from 
 import { ReportFilterBuilder } from "./ReportFilterBuilder";
 import { Card, Button, Input, Select, Skeleton } from "./ui";
 
+const REPORT_TYPES: [string, string][] = [
+  ["executive", "Executive summary"], ["user_overview", "User overview"], ["department", "Department"], ["safeguarding", "Safeguarding"],
+  ["internet_searches", "Internet searches"], ["ai_usage", "AI tool usage"], ["youtube_videos", "YouTube videos"], ["user", "User activity"],
+  ["online_productivity", "Online productivity"], ["websites_allowed_blocked", "Websites allowed and blocked"], ["activity_timeline", "Activity timeline"],
+  ["firewall_policy", "Firewall policy"], ["security_threat", "Security threats"], ["network_bandwidth", "Network bandwidth"],
+  ["vpn_connections", "VPN connections"], ["subnet", "Subnets"],
+];
+
+/** "address = Department" lines <-> filters.recipient_departments */
+const parseScopes = (text: string) =>
+  Object.fromEntries(text.split("\n").map((line) => line.split("=").map((p) => p.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
+
 export default function ReportSchedulesManager() {
+  const [scopes, setScopes] = useState("");
   const [schedules, setSchedules] = useState<ReportScheduleResponse[]>([]);
   const [results, setResults] = useState<ReportResult[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,8 +59,20 @@ export default function ReportSchedulesManager() {
     }
   };
 
+  const subtype = String((form.filters as Record<string, unknown>)?.report_subtype ?? "");
+  const scoped = subtype === "department" || subtype === "safeguarding";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const filters: Record<string, unknown> = { ...(form.filters as Record<string, unknown>) };
+    const map = scoped ? parseScopes(scopes) : {};
+    if (scoped && scopes.trim() && Object.keys(map).length !== scopes.trim().split("\n").filter((l) => l.trim()).length) {
+      alert("Write each line as: address = Department (one address per line)");
+      return;
+    }
+    if (Object.keys(map).length) filters.recipient_departments = map;
+    else delete filters.recipient_departments;
+    form.filters = filters as typeof form.filters;
     const payload: CreateReportSchedule = {
       name: form.name,
       description: form.description || null,
@@ -117,7 +142,7 @@ export default function ReportSchedulesManager() {
     <Card className="p-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-slate-100">Report Schedules</h2>
-        <Button onClick={() => { setEditing(null); setForm({ name: "", description: "", cron_schedule: "0 * * * *", format: "pdf", filters: {}, recipients: [], enabled: true }); setOpen(true); }}>
+        <Button onClick={() => { setEditing(null); setScopes(""); setForm({ name: "", description: "", cron_schedule: "0 * * * *", format: "pdf", filters: {}, recipients: [], enabled: true }); setOpen(true); }}>
           + Add Schedule
         </Button>
       </div>
@@ -145,7 +170,7 @@ export default function ReportSchedulesManager() {
                 <td className="py-2 text-right">
                   <Button size="sm" onClick={(e) => { e.stopPropagation(); handleGenerateNow(s.id); }}>Generate Now</Button>
                   <Button size="sm" onClick={(e) => { e.stopPropagation(); handleDelete(s.id); }} variant="danger">Delete</Button>
-                  <Button size="sm" onClick={(e) => { e.stopPropagation(); setEditing(s); setForm({ id: s.id, name: s.name, description: s.description || "", cron_schedule: s.cron_schedule, format: s.format, filters: s.filters, recipients: s.recipients, enabled: s.enabled }); setOpen(true); }} variant="secondary">Edit</Button>
+                  <Button size="sm" onClick={(e) => { e.stopPropagation(); setEditing(s); setScopes(Object.entries(((s.filters as Record<string, unknown>)?.recipient_departments ?? {}) as Record<string, string>).map(([a, d]) => `${a} = ${d}`).join("\n")); setForm({ id: s.id, name: s.name, description: s.description || "", cron_schedule: s.cron_schedule, format: s.format, filters: s.filters, recipients: s.recipients, enabled: s.enabled }); setOpen(true); }} variant="secondary">Edit</Button>
                 </td>
               </tr>
             ))}
@@ -223,6 +248,19 @@ export default function ReportSchedulesManager() {
                 <label className="block text-[11px] text-slate-500 mb-1">Cron Expression</label>
                 <Input placeholder="0 * * * *" value={form.cron_schedule} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, cron_schedule: e.target.value })} />
               </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Report</label>
+                <Select value={subtype} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setForm({ ...form, filters: { ...(form.filters as Record<string, unknown>), report_subtype: e.target.value || undefined } as typeof form.filters })}>
+                  <option value="">Event list (filtered logs)</option>
+                  {REPORT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </Select>
+              </div>
+              {scoped ? (
+                <div>
+                  <label className="block text-[11px] text-slate-500 mb-1">One copy per recipient (optional): address = Department, one per line. Replaces the recipients list.</label>
+                  <textarea className="w-full rounded-lg border border-white/10 bg-[#070b14] px-2 py-1.5 text-xs text-slate-200" rows={3} placeholder="head@example.com = Sales" value={scopes} onChange={(e) => setScopes(e.target.value)} />
+                </div>
+              ) : null}
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">Format</label>
                 <Select value={form.format} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setForm({ ...form, format: e.target.value as "pdf" | "csv" | "xlsx" | "md" })}>

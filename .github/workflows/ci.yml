@@ -149,6 +149,9 @@ jobs:
             $ts = (Get-Date).ToUniversalTime().AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ss+0000')
             Set-Content old.log "<30>device_name=`"fw`" timestamp=`"$ts`" device_id=C1 log_type=`"Content Filtering`" log_component=`"HTTP`" log_subtype=`"Allowed`" user_name=`"old-user`" src_ip=10.0.0.5 dst_ip=93.184.216.34 domain=`"example.com`""
             .\scripts\windows\kira.ps1 import -File old.log
+            .\scripts\windows\kira.ps1 size
+            .\scripts\windows\kira.ps1 compact
+            .\scripts\windows\kira.ps1 start
             # Upgrade from a package, then roll back; Kira must answer after both.
             New-Item -ItemType Directory -Force pkg\kira\target\release, pkg\kira\web, pkg\kira\scripts\windows | Out-Null
             Copy-Item target\release\sfos-api.exe, target\release\sfos-ingest.exe pkg\kira\target\release

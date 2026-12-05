@@ -9,13 +9,15 @@
    .\scripts\windows\kira.ps1 backup     dump the database to .runtime\backups (keeps the newest 14)
    .\scripts\windows\kira.ps1 restore -File <dump>   restore a backup (stops Kira's apps first)
    .\scripts\windows\kira.ps1 import -File <logs>   load old log files (.log / .gz) into the report history
+   .\scripts\windows\kira.ps1 size       show disk use by folder and by database table
+   .\scripts\windows\kira.ps1 compact    give freed database space back to Windows (stops Kira's apps first)
    .\scripts\windows\kira.ps1 update      [-Check] [-Force]   download and install the latest release (backs up first; -Check only looks)
    .\scripts\windows\kira.ps1 firewall   open 8080 and 5514 on Domain/Private profiles (run as Administrator)
    .\scripts\windows\kira.ps1 autostart  start Kira when this user logs on
    .\scripts\windows\kira.ps1 service    run Kira at boot as SYSTEM (admin shell; -Remove to undo)
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback', 'import')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '', [string]$Firewall = '')
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback', 'import', 'size', 'compact')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '', [string]$Firewall = '')
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -397,6 +399,38 @@ switch ($Command) {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         if ($code -gt 1) { throw "pg_restore failed (exit $code)" }
         Write-Host 'Restore finished. Start Kira again: .\scripts\windows\kira.ps1 start' -ForegroundColor Green
+    }
+    'size' {
+        $cfg = Read-KiraEnv
+        $pgBin = Find-PgBin $cfg
+        if (-not (Test-PgRunning $pgBin)) { throw 'PostgreSQL is not running. Run: .\scripts\windows\kira.ps1 start' }
+        $folders = @(Get-ChildItem $Runtime -Directory) + @(Get-Item (Join-Path $Root 'kira_reports') -ErrorAction SilentlyContinue)
+        foreach ($dir in $folders) {
+            $sum = (Get-ChildItem $dir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            Write-Host ('{0,10:N0} MB  {1}' -f ($sum / 1MB), $dir.Name)
+        }
+        $port = if ($cfg['PG_PORT']) { $cfg['PG_PORT'] } else { '55432' }
+        $env:PGPASSWORD = Get-DbPassword $cfg
+        $sql = "SELECT coalesce(p.relname, c.relname) AS table_name, pg_size_pretty(sum(pg_total_relation_size(c.oid))) AS size FROM pg_class c LEFT JOIN pg_inherits i ON i.inhrelid = c.oid LEFT JOIN pg_class p ON p.oid = i.inhparent WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace GROUP BY 1 ORDER BY sum(pg_total_relation_size(c.oid)) DESC LIMIT 12"
+        & (Join-Path $pgBin 'psql.exe') -h 127.0.0.1 -p $port -U $DbUser -d $DbName -c $sql
+        $code = $LASTEXITCODE
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        if ($code -ne 0) { throw "psql failed (exit $code)" }
+    }
+    'compact' {
+        $cfg = Read-KiraEnv
+        $pgBin = Find-PgBin $cfg
+        if (-not (Test-PgRunning $pgBin)) { throw 'PostgreSQL is not running. Run: .\scripts\windows\kira.ps1 start' }
+        Write-Host 'Stopping Kira while the database is compacted. Logs sent during this time are lost (UDP).'
+        Stop-KiraProcess 'api'
+        Stop-KiraProcess 'ingest'
+        $port = if ($cfg['PG_PORT']) { $cfg['PG_PORT'] } else { '55432' }
+        $env:PGPASSWORD = Get-DbPassword $cfg
+        & (Join-Path $pgBin 'vacuumdb.exe') -h 127.0.0.1 -p $port -U $DbUser -d $DbName --full --analyze
+        $code = $LASTEXITCODE
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        if ($code -ne 0) { throw "vacuumdb failed (exit $code). It needs free disk space about the size of the largest table." }
+        Write-Host 'Done. Start Kira again: .\scripts\windows\kira.ps1 start' -ForegroundColor Green
     }
     'import' {
         if (-not $File -or -not (Test-Path $File)) { throw 'Usage: .\scripts\windows\kira.ps1 import -File C:\logs\*.log.gz [-Firewall <name>]' }

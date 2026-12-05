@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fmtNumber } from "../format";
 import { Badge, Button, Card, CardHeader, Empty } from "./ui";
 
-interface TenantRow { id: string; slug: string; name: string; is_default: boolean; last_event_at: string | null; events_24h: number }
+interface TenantRow { id: string; slug: string; name: string; is_default: boolean; last_event_at: string | null; events_24h: number; history_days: number | null }
 interface SourceRow { id: string; tenant_id: string; cidr: string; label: string }
 interface UserRow { id: string; username: string; role: string; disabled: boolean; tenants: string[] }
 
@@ -65,6 +65,18 @@ export function FirewallsPage() {
                   {t.last_event_at ? `last log ${new Date(t.last_event_at).toLocaleString()}` : "no logs yet"} - {fmtNumber(t.events_24h)} events / 24 h
                 </span>
               </div>
+              <label className="mt-2 flex flex-wrap items-center gap-2 text-slate-500">
+                Keep report history for
+                <select className={field} value={t.history_days ?? ""} onChange={(e) => {
+                  const days = e.target.value ? Number(e.target.value) : null;
+                  if (days !== null && !window.confirm(`Report data older than ${days} days for ${t.name} will be deleted within minutes. Continue?`)) return;
+                  void run(() => send("PUT", `/api/v1/firewalls/${t.slug}/history`, { days }));
+                }}>
+                  <option value="">400 days (default)</option>
+                  {[30, 60, 90, 180, 365, 730].map((d) => <option key={d} value={d}>{d} days</option>)}
+                  {t.history_days !== null && ![30, 60, 90, 180, 365, 730].includes(t.history_days) ? <option value={t.history_days}>{t.history_days} days</option> : null}
+                </select>
+              </label>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {sources.filter((s) => s.tenant_id === t.id).map((s) => (
                   <span key={s.id} className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2 py-0.5 font-mono">

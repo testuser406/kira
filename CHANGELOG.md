@@ -6,6 +6,17 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.37.0]
+
+### Fixed
+- Disk growth: events with an off clock or replayed late stayed in the database for ever, as did one of the report
+  summary tables and the alert and report run history. All now expire (`docs/storage.md`).
+
+### Added
+- `kira.ps1 size` (disk use by folder and table) and `kira.ps1 compact` (return freed space to Windows).
+- Firewalls page: choose how many days of report history to keep.
+- Scheduled Reports: choose the report type, and send one department's copy to each recipient.
+
 ## [1.36.0]
 
 ### Added

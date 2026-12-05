@@ -24,6 +24,8 @@ pub struct TenantStatus {
     pub is_default: bool,
     pub last_event_at: Option<DateTime<Utc>>,
     pub events_24h: i64,
+    /// Days of hourly history kept; null = the default of 400.
+    pub history_days: Option<i32>,
 }
 
 impl Store {
@@ -44,7 +46,7 @@ impl Store {
         let c = self.pool().get().await?;
         let rows = c
             .query(
-                "SELECT t.id, t.slug, t.name, t.is_default, r.last_at, coalesce(r.events, 0)::bigint
+                "SELECT t.id, t.slug, t.name, t.is_default, r.last_at, coalesce(r.events, 0)::bigint, t.history_days
                  FROM tenants t
                  LEFT JOIN (SELECT tenant_id, max(bucket) AS last_at,
                                    sum(events) FILTER (WHERE bucket >= now() - interval '24 hours') AS events
@@ -64,6 +66,7 @@ impl Store {
                 is_default: r.get(3),
                 last_event_at: r.get(4),
                 events_24h: r.get(5),
+                history_days: r.get(6),
             })
             .collect())
     }

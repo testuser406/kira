@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use axum::routing::{delete, get, post, put};
 use axum::Router;
-use chrono::Utc;
+use chrono::{Timelike, Utc};
 use sfos_store::Store;
 use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
@@ -46,6 +46,29 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
 use crate::api::{evaluate_alert_rules, generate_and_send_report, AppState};
+
+/// Generated report files are kept for 90 days.
+fn prune_report_files(dir: &std::path::Path) {
+    let limit = std::time::Duration::from_secs(90 * 86_400);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("kira-report-");
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > limit));
+        if ours && old {
+            if let Err(err) = std::fs::remove_file(entry.path()) {
+                tracing::warn!(%err, "could not remove an old report file");
+            }
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -177,6 +200,9 @@ async fn main() -> Result<()> {
         loop {
             interval.tick().await;
             let now = Utc::now();
+            if now.minute() == 0 {
+                prune_report_files(&scheduler_state.reports_dir);
+            }
             if let Err(e) = scheduler_state.store.purge_expired_sessions().await {
                 tracing::warn!(%e, "failed to purge expired sessions");
             }

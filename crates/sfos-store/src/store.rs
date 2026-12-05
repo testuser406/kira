@@ -1082,6 +1082,22 @@ impl Store {
             tracing::info!(partition = %name, "dropped expired partition");
             dropped += 1;
         }
+        // Rows outside every hourly partition (a firewall clock that is off, or a late replay) land in
+        // the default partition, which is never dropped: expire them row by row. Their report totals
+        // were already counted when they arrived.
+        let stray = client
+            .execute(
+                "DELETE FROM events_default
+                 WHERE ts < $1 OR ts > now() + interval '1 day'",
+                &[&cutoff],
+            )
+            .await?;
+        if stray > 0 {
+            tracing::info!(
+                rows = stray,
+                "expired rows from the default event partition"
+            );
+        }
         Ok(dropped)
     }
 
@@ -1221,14 +1237,18 @@ impl Store {
         Ok(a + b + c)
     }
 
+    /// Expired share links, report run history (90 days) and alert history (400 days).
     pub async fn drop_old_shares(&self) -> Result<u64> {
         let client = self.pool.get().await?;
-        Ok(client
-            .execute(
-                "DELETE FROM report_shares WHERE expires_at < now() - interval '1 day'",
-                &[],
-            )
-            .await?)
+        let mut deleted = 0;
+        for sql in [
+            "DELETE FROM report_shares WHERE expires_at < now() - interval '1 day'",
+            "DELETE FROM report_results WHERE generated_at < now() - interval '90 days'",
+            "DELETE FROM alert_instances WHERE triggered_at < now() - interval '400 days'",
+        ] {
+            deleted += client.execute(sql, &[]).await?;
+        }
+        Ok(deleted)
     }
 
     /// Export hourly rows older than `days` to `<dir>/hourly_activity_<timestamp>.csv.gz`, deleting each batch
@@ -1347,6 +1367,12 @@ impl Store {
             .await?;
         let mut deleted = 0;
         for (tenant, keep) in self.history_limits(400).await? {
+            deleted += client
+                .execute(
+                    "DELETE FROM event_rollups WHERE tenant_id = $1 AND bucket < now() - make_interval(days => $2)",
+                    &[&tenant, &keep],
+                )
+                .await?;
             deleted += client
                 .execute(
                     "DELETE FROM hourly_activity WHERE tenant_id = $1 AND hour < now() - make_interval(days => $2)",
@@ -2166,6 +2192,55 @@ mod schedule_tests {
             .expect("due");
         let mine = due.iter().find(|s| s.tenant_id == tenant).expect("listed");
         assert_eq!(mine.report_subtype.as_deref(), Some("department"));
+        client
+            .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
+            .await
+            .expect("clean");
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stray_and_old_rows_are_removed() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, 4).expect("connect");
+        store.migrate().await.expect("migrate");
+        let slug = format!("clean-{}", uuid::Uuid::new_v4().simple());
+        let tenant = store.ensure_tenant(&slug, &slug).await.expect("tenant").id;
+        let client = store.pool().get().await.expect("client");
+        client
+            .execute(
+                "INSERT INTO event_rollups (tenant_id, bucket, dimension, key)
+                 VALUES ($1, now() - interval '500 days', 'overview', ''), ($1, date_trunc('hour', now()), 'overview', '')",
+                &[&tenant],
+            )
+            .await
+            .expect("rollups");
+        client
+            .execute(
+                "INSERT INTO events_default (tenant_id, ts, category_group)
+                 VALUES ($1, now() - interval '300 days', 'web')",
+                &[&tenant],
+            )
+            .await
+            .expect("stray");
+        store.drop_old_partitions(6).await.expect("partitions");
+        store.drop_old_hourly().await.expect("hourly");
+        store.drop_old_shares().await.expect("history");
+        let row = client
+            .query_one(
+                "SELECT (SELECT count(*) FROM events_default WHERE tenant_id = $1),
+                        (SELECT count(*) FROM event_rollups WHERE tenant_id = $1)",
+                &[&tenant],
+            )
+            .await
+            .expect("count");
+        assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (0, 1));
         client
             .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
             .await
