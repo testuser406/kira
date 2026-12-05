@@ -187,7 +187,15 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0048_ai_activity",
         include_str!("../migrations/0048_ai_activity.sql"),
     ),
+    (
+        "0049_drop_unused_rollup_index",
+        include_str!("../migrations/0049_drop_unused_rollup_index.sql"),
+    ),
 ];
+
+/// Days of `event_rollups` kept. It backs only the `/api/v1/overview` and `/api/v1/top` API; the dashboard
+/// and reports use `hourly_activity`, so keeping it as long as the report history only duplicated data.
+pub const API_ROLLUP_DAYS: i32 = 35;
 
 /// Dimensions of `hourly_activity` that global search covers (also used to fill `search_keys`).
 pub const SEARCH_DIMENSIONS: [&str; 11] = [
@@ -1370,7 +1378,7 @@ impl Store {
             deleted += client
                 .execute(
                     "DELETE FROM event_rollups WHERE tenant_id = $1 AND bucket < now() - make_interval(days => $2)",
-                    &[&tenant, &keep],
+                    &[&tenant, &keep.min(API_ROLLUP_DAYS)],
                 )
                 .await?;
             deleted += client
@@ -2216,7 +2224,8 @@ mod cleanup_tests {
         client
             .execute(
                 "INSERT INTO event_rollups (tenant_id, bucket, dimension, key)
-                 VALUES ($1, now() - interval '500 days', 'overview', ''), ($1, date_trunc('hour', now()), 'overview', '')",
+                 VALUES ($1, now() - interval '500 days', 'overview', ''), ($1, now() - interval '40 days', 'overview', ''),
+                        ($1, date_trunc('hour', now()), 'overview', '')",
                 &[&tenant],
             )
             .await

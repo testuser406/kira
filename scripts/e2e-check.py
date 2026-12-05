@@ -248,6 +248,11 @@ def main():
     st, hl = admin.call("GET", "/api/v1/system/health")
     check("system health responds", st == 200 and hl.get("status") in ("ok", "warn", "error") and "diagnosis" in hl, f"{st}")
     check("system health sees recent events", st == 200 and hl.get("events_last_60m", 0) > 0, str(hl.get("events_last_60m")))
+    st, sg = admin.call("GET", "/api/v1/system/storage")
+    names = [i.get("table") for i in sg.get("items", [])] if st == 200 else []
+    check("storage breakdown lists the large tables",
+          st == 200 and sg.get("total_bytes", 0) > 0 and {"url_archive", "minute_rollups", "hourly_activity", "other"} <= set(names), f"{st} {names}")
+    check("storage requires login", Client(a.api).call("GET", "/api/v1/system/storage")[0] == 401)
 
     # ---- alert rules: new conditions, notification settings, test delivery
     rid = None

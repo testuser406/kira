@@ -64,6 +64,41 @@ function PrivacySetting() {
   );
 }
 
+interface StorageItem { table: string; label: string; bytes: number; index_bytes: number | null; oldest: string | null; kept: string; projected_bytes: number | null; change: string }
+
+function StorageCard() {
+  const [data, setData] = useState<{ total_bytes: number; items: StorageItem[] } | null>(null);
+  useEffect(() => {
+    fetch("/api/v1/system/storage", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then(setData).catch(() => setData(null));
+  }, []);
+  if (!data) return null;
+  return (
+    <Card>
+      <CardHeader title={`Database storage: ${fmtBytes(data.total_bytes)}`} hint="Estimate when full assumes traffic stays as it has been; it appears after one day of data. Deleting data lets the database reuse the space; kira.ps1 compact returns it to the disk." />
+      <div className="overflow-x-auto px-5 pb-4 pt-2">
+        <table className="w-full text-left text-[12.5px]">
+          <thead className="text-[11px] uppercase text-slate-500">
+            <tr><th className="py-1 pr-3">Data</th><th className="pr-3 text-right">Size now</th><th className="pr-3 text-right">of which indexes</th><th className="pr-3">Oldest</th><th className="pr-3">Kept</th><th className="pr-3 text-right">Estimate when full</th><th>Change it</th></tr>
+          </thead>
+          <tbody>
+            {data.items.map((i) => (
+              <tr key={i.table} className="border-t border-white/[0.04] text-slate-400">
+                <td className="py-1.5 pr-3 text-slate-200">{i.label}</td>
+                <td className="whitespace-nowrap pr-3 text-right">{fmtBytes(i.bytes)}</td>
+                <td className="whitespace-nowrap pr-3 text-right">{i.index_bytes === null ? "-" : fmtBytes(i.index_bytes)}</td>
+                <td className="whitespace-nowrap pr-3">{i.oldest ? new Date(i.oldest).toLocaleDateString() : "-"}</td>
+                <td className="pr-3">{i.kept || "-"}</td>
+                <td className="whitespace-nowrap pr-3 text-right">{i.projected_bytes === null ? "-" : fmtBytes(i.projected_bytes)}</td>
+                <td>{i.change}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
 interface TokenRow { id: string; owner: string; name: string; prefix: string; scope: string; created_at: string; expires_at: string | null; last_used_at: string | null }
 
 function ApiTokensCard() {
@@ -228,6 +263,7 @@ export function SystemPage() {
             ) : <p className="px-5 py-4 text-sm text-slate-500">Collector is not reachable.</p>}
             <p className="px-5 pb-4 text-xs text-slate-500">Database size {fmtBytes(h.database.size_bytes)}{h.disk ? ` · disk ${h.disk.mount} ${fmtBytes(h.disk.free_bytes)} free (${h.disk.free_pct.toFixed(0)}%)` : ""} · for a full automatic check run <code className="text-sky-200">.\scripts\windows\kira.ps1 doctor</code></p>
           </Card>
+          <StorageCard />
           <PrivacySetting />
           <ApiTokensCard />
           <AuditCard />

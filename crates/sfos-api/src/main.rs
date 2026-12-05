@@ -270,6 +270,7 @@ async fn main() -> Result<()> {
         .route("/api/v1/dashboard/live", get(api::live_dashboards))
         .route("/api/v1/live/{kind}", get(live::live))
         .route("/api/v1/system/health", get(system::health))
+        .route("/api/v1/system/storage", get(system::storage))
         .route(
             "/api/v1/settings",
             get(settings::get_settings).put(settings::put_settings),

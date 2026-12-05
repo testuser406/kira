@@ -1,6 +1,6 @@
 # Disk space
 
-Check what uses space: `.\scripts\windows\kira.ps1 size`.
+Check what uses space on the **System** page (Database storage) or with `.\scripts\windows\kira.ps1 size`.
 
 | Data | Kept | How to change |
 |---|---|---|
@@ -10,6 +10,7 @@ Check what uses space: `.\scripts\windows\kira.ps1 size`.
 | URL archive | 30 days | `URL_ARCHIVE_DAYS` (0 turns it off) |
 | Searches, videos, AI use | 90 days | fixed |
 | Report files and run history | 90 days | fixed |
+| API summary table (`/api/v1/overview`, `/api/v1/top`) | 35 days | fixed |
 
 A new install keeps growing until the history limit is reached. Deleting rows lets PostgreSQL reuse the space but does
 not shrink the folder; `kira.ps1 compact` does (it stops Kira's apps while it runs and needs free space about the size

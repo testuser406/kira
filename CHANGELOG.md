@@ -6,6 +6,19 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.38.0]
+
+### Added
+- System page: database storage by kind of data, with index size, oldest row, retention, an estimate of the size
+  once retention is full, and where to change it (`GET /api/v1/system/storage`).
+
+### Changed
+- Smaller database: dropped an index on the API summary table that duplicated its primary key (the space returns
+  to the disk right away, and each ingest batch writes less).
+- The API summary table behind `/api/v1/overview` and `/api/v1/top` now keeps 35 days instead of the report
+  history length. **Older rows in it are deleted on upgrade**; the dashboard and reports are not affected (they
+  use the hourly report history). API clients asking those two endpoints for more than 35 days get less data.
+
 ## [1.37.0]
 
 ### Fixed

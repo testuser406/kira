@@ -59,6 +59,133 @@ pub fn disk_usage() -> Option<DiskInfo> {
     })
 }
 
+/// Size a table is heading for once it holds its full retention, from what it holds now. `None` before there
+/// is a day of data to go on, or once the retention is already reached.
+fn projected_bytes(bytes: i64, age_days: f64, keep_days: i64) -> Option<i64> {
+    (age_days >= 1.0 && age_days < keep_days as f64)
+        .then(|| (bytes as f64 * keep_days as f64 / age_days) as i64)
+}
+
+/// What the database spends its space on, how far back each part goes and where to change that.
+pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let client = state.store.pool().get().await?;
+    let total: i64 = client
+        .query_one("SELECT pg_database_size(current_database())", &[])
+        .await?
+        .get(0);
+    let history: i64 = i64::from(
+        client
+            .query_one(
+                "SELECT coalesce(max(coalesce(history_days, 400)), 400) FROM tenants",
+                &[],
+            )
+            .await?
+            .get::<_, i32>(0),
+    );
+    let url_days: i64 = std::env::var("URL_ARCHIVE_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(30)
+        .clamp(0, 365);
+    let api_days = history.min(i64::from(sfos_store::store::API_ROLLUP_DAYS));
+    // Oldest row, read through each table's (tenant_id, time) primary key rather than scanning it.
+    let per_tenant = |table: &str, column: &str| {
+        format!(
+            "SELECT min(x.v) FROM tenants t CROSS JOIN LATERAL
+             (SELECT {column} AS v FROM {table} WHERE tenant_id = t.id ORDER BY {column} LIMIT 1) x"
+        )
+    };
+    let parts = [
+        (
+            "events",
+            "Raw events",
+            None,
+            None,
+            "A few hours",
+            "Data Retention page or RETENTION_HOURS",
+        ),
+        (
+            "minute_rollups",
+            "Per-minute activity",
+            Some(per_tenant("minute_rollups", "bucket")),
+            Some(7),
+            "7 days (per-user sites 3)",
+            "Fixed",
+        ),
+        (
+            "hourly_activity",
+            "Hourly report history",
+            Some(per_tenant("hourly_activity", "hour")),
+            Some(history),
+            "",
+            "Firewalls & Users page, Keep report history for",
+        ),
+        (
+            "url_archive",
+            "URL archive",
+            Some("SELECT min(ts) FROM url_archive".to_string()),
+            Some(url_days),
+            "",
+            "URL_ARCHIVE_DAYS in kira.env (0 turns it off)",
+        ),
+        (
+            "event_rollups",
+            "API summary table",
+            Some(per_tenant("event_rollups", "bucket")),
+            Some(api_days),
+            "",
+            "Fixed",
+        ),
+    ];
+    let mut items = Vec::new();
+    let mut listed = 0i64;
+    for (table, label, oldest_sql, keep_days, kept, change) in parts {
+        // `events` is partitioned: its size is the sum of its partitions.
+        let size_sql = if table == "events" {
+            "SELECT coalesce(sum(pg_total_relation_size(relid)), 0)::bigint,
+                    coalesce(sum(pg_indexes_size(relid)), 0)::bigint
+             FROM pg_partition_tree('events')"
+                .to_string()
+        } else {
+            format!("SELECT pg_total_relation_size('{table}'), pg_indexes_size('{table}')")
+        };
+        let row = client.query_one(&size_sql, &[]).await?;
+        let (bytes, index_bytes): (i64, i64) = (row.get(0), row.get(1));
+        listed += bytes;
+        let oldest: Option<chrono::DateTime<Utc>> = match oldest_sql {
+            Some(sql) => client.query_one(&sql, &[]).await?.get(0),
+            None => None,
+        };
+        let projected = match (oldest, keep_days) {
+            (Some(o), Some(keep)) => projected_bytes(
+                bytes,
+                (Utc::now() - o).num_seconds() as f64 / 86_400.0,
+                keep,
+            ),
+            _ => None,
+        };
+        let kept = match keep_days {
+            Some(0) => "Off".to_string(),
+            Some(d) if kept.is_empty() => format!("{d} days"),
+            _ => kept.to_string(),
+        };
+        items.push(json!({
+            "table": table, "label": label, "bytes": bytes, "index_bytes": index_bytes,
+            "oldest": oldest, "kept": kept, "projected_bytes": projected, "change": change,
+        }));
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i["bytes"].as_i64().unwrap_or(0)));
+    items.push(json!({
+        "table": "other", "label": "Everything else", "bytes": (total - listed).max(0),
+        "index_bytes": Value::Null, "oldest": Value::Null, "kept": "", "projected_bytes": Value::Null,
+        "change": "",
+    }));
+    let disk = disk_usage();
+    Ok(Json(
+        json!({ "total_bytes": total, "disk": disk, "items": items }),
+    ))
+}
+
 pub async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let db_ok = state.store.ping().await.is_ok();
     let tenant = match state.default_slug.as_deref() {
@@ -338,5 +465,16 @@ mod disk_tests {
             assert!(d.total_bytes > 0 && d.free_bytes <= d.total_bytes);
             assert!((0.0..=100.0).contains(&d.free_pct));
         }
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    #[test]
+    fn projects_only_while_filling() {
+        assert_eq!(super::projected_bytes(100, 2.0, 30), Some(1500));
+        assert_eq!(super::projected_bytes(100, 0.5, 30), None);
+        assert_eq!(super::projected_bytes(100, 31.0, 30), None);
+        assert_eq!(super::projected_bytes(100, 5.0, 0), None);
     }
 }
