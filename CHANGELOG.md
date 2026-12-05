@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.35.1]
+
+### Security
+- Updated the DNS resolver (hickory 0.26) and ZIP (zip 9) libraries to clear the published advisories reported by the
+  dependency audit.
+
 ## [1.35.0]
 
 ### Added

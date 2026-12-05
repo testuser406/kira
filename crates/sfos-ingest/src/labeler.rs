@@ -4,6 +4,7 @@
 
 use std::{collections::HashMap, net::IpAddr, sync::Arc, time::Duration};
 
+use hickory_resolver::proto::rr::RData;
 use hickory_resolver::TokioResolver;
 use sfos_core::classify;
 use sfos_store::Store;
@@ -76,7 +77,7 @@ pub fn spawn(store: Store, labels: IpLabels, ptr_lookup: bool) {
     }
     if ptr_lookup {
         tokio::spawn(async move {
-            let resolver = match TokioResolver::builder_tokio().map(|b| b.build()) {
+            let resolver = match TokioResolver::builder_tokio().and_then(|b| b.build()) {
                 Ok(r) => Arc::new(r),
                 Err(err) => {
                     tracing::warn!(%err, "no system DNS resolver, destination lookups disabled");
@@ -118,13 +119,15 @@ async fn txt(resolver: &TokioResolver, name: &str) -> Option<String> {
         .await
         .ok()?
         .ok()?;
-    let rec = answer.iter().next()?;
-    Some(
-        rec.txt_data()
-            .iter()
-            .map(|d| String::from_utf8_lossy(d).into_owned())
-            .collect::<String>(),
-    )
+    answer.answers().iter().find_map(|r| match &r.data {
+        RData::TXT(txt) => Some(
+            txt.txt_data
+                .iter()
+                .map(|d| String::from_utf8_lossy(d).into_owned())
+                .collect::<String>(),
+        ),
+        _ => None,
+    })
 }
 
 /// Who owns the address's network (Team Cymru DNS service): `(AS number, organisation)`.
@@ -159,9 +162,10 @@ async fn resolve_and_save(
         .ok()
         .and_then(|r| r.ok())
         .and_then(|r| {
-            r.iter()
-                .next()
-                .map(|n| n.to_string().trim_end_matches('.').to_string())
+            r.answers().iter().find_map(|rec| match &rec.data {
+                RData::PTR(name) => Some(name.to_string().trim_end_matches('.').to_string()),
+                _ => None,
+            })
         })
         .filter(|h| !h.is_empty() && h != ip);
     if let Some(h) = ptr.as_deref() {
