@@ -11,6 +11,7 @@ import { TrafficChart, type TrafficMode } from "./components/TrafficChart";
 import { Suspense, lazy } from "react";
 import type { LiveKind } from "./components/LiveMinute";
 const LiveMinuteView = lazy(() => import("./components/LiveMinute").then((m) => ({ default: m.LiveMinuteView })));
+const ChartsPage = lazy(() => import("./components/ChartsPage").then((m) => ({ default: m.ChartsPage })));
 const ReportsPage = lazy(() => import("./components/ReportsPage").then((m) => ({ default: m.ReportsPage })));
 const DestinationsPage = lazy(() => import("./components/DestinationsPage").then((m) => ({ default: m.DestinationsPage })));
 const FirewallsPage = lazy(() => import("./components/FirewallsPage").then((m) => ({ default: m.FirewallsPage })));
@@ -216,6 +217,7 @@ export default function App() {
 
   const body = (() => {
     switch (page) {
+      case "charts": return <Suspense fallback={null}><ChartsPage tenant={tenant} /></Suspense>;
       case "system": return <Suspense fallback={null}><SystemPage /></Suspense>;
       case "reports": return <Suspense fallback={null}><ReportsPage tenant={tenant} /></Suspense>;
       case "firewalls": return <Suspense fallback={null}><FirewallsPage /></Suspense>;

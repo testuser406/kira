@@ -3,6 +3,7 @@ mod api;
 mod auth;
 mod branding;
 mod collab;
+mod dashboard;
 mod directory;
 /// Database tests share one Postgres; creating partitions concurrently races, so they take turns.
 #[cfg(test)]
@@ -166,6 +167,7 @@ async fn main() -> Result<()> {
 
     directory::spawn_sync(state.clone());
     collab::spawn_sync(state.clone());
+    dashboard::spawn(state.clone());
 
     // Background scheduler: every minute, check due report schedules and evaluate alert rules.
     let scheduler_state = state.clone();
@@ -254,6 +256,7 @@ async fn main() -> Result<()> {
         )
         .route("/share/{token}", get(share::open))
         .route("/api/v1/audit", get(settings::audit))
+        .route("/api/v1/dashboard", get(dashboard::get))
         .route("/api/v1/reports/summary", get(summary::summary_report))
         .route("/api/v1/search", get(investigate::search))
         .route("/api/v1/investigate/user", get(investigate::user_timeline))

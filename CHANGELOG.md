@@ -6,6 +6,13 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.36.0]
+
+### Added
+- **Charts** page: traffic, allowed and blocked requests, top users, sites, categories, applications, blocked sites,
+  threats and productivity for today, 7 days or 30 days. No report to generate: the data is prepared in the background
+  every 10 minutes (changeable, or once a day at a set time, server clock) and the page opens at once.
+
 ## [1.35.2]
 
 ### Fixed

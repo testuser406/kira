@@ -192,6 +192,14 @@ def main():
     sched_id = (sch.get("id") or (sch.get("schedule") or {}).get("id")) if st == 200 else None
     check("five-field cron schedule accepted", bool(sched_id), f"{st} {str(sch)[:200]}")
 
+    # ---- charts dashboard (v1.36)
+    st, dash = admin.call("GET", "/api/v1/dashboard?period=7d&refresh=true")
+    check("charts dashboard returns data", st == 200 and bool(dash.get("series")) and "users" in dash, f"{st} {str(dash)[:200]}")
+    check("dashboard rejects an unknown period", admin.call("GET", "/api/v1/dashboard?period=1y")[0] == 400)
+    check("refresh time is validated", admin.call("PUT", "/api/v1/settings", {"dashboard_refresh_at": "7pm"})[0] == 400)
+    st, _ = admin.call("PUT", "/api/v1/settings", {"dashboard_refresh_minutes": 10, "dashboard_refresh_at": ""})
+    check("refresh setting saved", st == 200, str(st))
+
     # ---- AI tool usage and URL prompts (v1.34)
     send_tcp(host, int(port), [line(datetime.now(timezone.utc), log_type="Content Filtering", log_component="HTTP",
                                     user_name=tag + "-alice", src_ip=ip_known, dst_ip="93.184.216.50", dst_port=443, protocol="TCP",

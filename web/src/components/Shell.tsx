@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSession } from "./AuthGate";
 
 export type PageId =
-  | "overview" | "bandwidth" | "productivity" | "security" | "vpn"
+  | "overview" | "charts" | "bandwidth" | "productivity" | "security" | "vpn"
   | "reports" | "productivity_report" | "schedules" | "custom"
   | "security_center" | "safeguarding" | "destinations" | "watch" | "firewalls" | "directory" | "collab" | "urls" | "search" | "events" | "alerts" | "system" | "retention";
 
@@ -10,6 +10,7 @@ type NavItem = { id: PageId; label: string; icon: string; title: string; desc: s
 export const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Monitoring", items: [
     { id: "overview", label: "Overview", icon: "M3 13h8V3H3v10Zm0 8h8v-6H3v6Zm10 0h8V11h-8v10Zm0-18v6h8V3h-8Z", title: "Overview", desc: "Traffic, threats and top talkers for the selected period.", range: true },
+    { id: "charts", label: "Charts", icon: "M4 20V10m6 10V4m6 16v-7m6 7H2", title: "Charts", desc: "Ready-made charts, refreshed in the background. No report to generate." },
     { id: "bandwidth", label: "Live Bandwidth", icon: "M3 17l6-6 4 4 8-8M21 7v6h-6", title: "Live Bandwidth", desc: "Per-minute traffic, top users, applications and destinations." },
     { id: "productivity", label: "Live Productivity", icon: "M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z", title: "Live Productivity", desc: "Productive, neutral and unproductive browsing right now." },
     { id: "security", label: "Live Security", icon: "M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6l-8-3Z", title: "Live Security", desc: "Threats, blocks and IPS/AV/ATP events per minute." },

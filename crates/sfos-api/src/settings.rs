@@ -78,6 +78,9 @@ pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, 
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
     pub mask_users: Option<bool>,
+    pub dashboard_refresh_minutes: Option<i64>,
+    /// "HH:MM" (server time) to refresh once a day; empty to go back to every N minutes.
+    pub dashboard_refresh_at: Option<String>,
 }
 
 pub async fn put_settings(
@@ -85,7 +88,29 @@ pub async fn put_settings(
     Json(b): Json<SettingsBody>,
 ) -> Result<Json<Value>, ApiError> {
     // Non-GET requests already require the administrator role (auth middleware).
+    let mut values: Vec<(&str, String)> = Vec::new();
+    if let Some(m) = b.dashboard_refresh_minutes {
+        if !(1..=1440).contains(&m) {
+            return Err(ApiError::bad_request("refresh minutes must be 1 to 1440"));
+        }
+        values.push(("dashboard_refresh_minutes", m.to_string()));
+    }
+    if let Some(at) = b.dashboard_refresh_at.as_deref().map(str::trim) {
+        if !at.is_empty() && crate::dashboard::parse_at(at).is_none() {
+            return Err(ApiError::bad_request("refresh time must be HH:MM"));
+        }
+        values.push(("dashboard_refresh_at", at.to_string()));
+    }
     let client = state.store.pool().get().await?;
+    for (key, value) in values {
+        client
+            .execute(
+                "INSERT INTO app_settings (key, value) VALUES ($1, $2)
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                &[&key, &value],
+            )
+            .await?;
+    }
     if let Some(m) = b.mask_users {
         client
             .execute(
