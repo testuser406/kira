@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.35.0]
+
+### Added
+- **Historical log import**: `kira.ps1 import -File C:\logs\*.log.gz` (or `sfos-ingest import-logs [--firewall <name>]
+  <files>`) loads saved syslog files, plain or gzip, into the report history. Hours that already have data are skipped,
+  so nothing is counted twice and a re-run is harmless; the last two hours and anything older than the history limit
+  are ignored. Imported data appears in reports and search. The raw traffic log and live dashboards do not include it.
+
 ## [1.34.0]
 
 ### Added

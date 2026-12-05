@@ -1,5 +1,6 @@
 mod config;
 mod identity;
+mod import;
 mod labeler;
 mod listener;
 mod metrics;
@@ -34,6 +35,38 @@ async fn main() -> Result<()> {
 
     // `sfos-ingest restore-archive <file.csv.gz>...` loads archived history back, then exits.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("import-logs") {
+        let mut files = &args[1..];
+        let mut slug = cfg.tenant_slug.clone();
+        if files.first().map(String::as_str) == Some("--firewall") {
+            slug = files.get(1).context("--firewall needs a name")?.clone();
+            files = &files[2..];
+        }
+        anyhow::ensure!(
+            !files.is_empty(),
+            "usage: sfos-ingest import-logs [--firewall <slug>] <file.log[.gz]>..."
+        );
+        let store = Store::connect_with_password(
+            &cfg.database_url,
+            cfg.database_password.as_deref(),
+            cfg.db_pool_size,
+        )?;
+        store.migrate().await.context("database migration failed")?;
+        let name = if slug == cfg.tenant_slug {
+            &cfg.tenant_name
+        } else {
+            &slug
+        };
+        let tenant = store.ensure_tenant(&slug, name).await?;
+        return import::run(
+            &store,
+            tenant.id,
+            files,
+            pipeline::Pipeline::new(cfg.pipeline.clone()),
+            cfg.default_tz_offset_minutes,
+        )
+        .await;
+    }
     if args.first().map(String::as_str) == Some("restore-archive") {
         anyhow::ensure!(
             args.len() > 1,

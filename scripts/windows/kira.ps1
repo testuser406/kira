@@ -8,13 +8,14 @@
    .\scripts\windows\kira.ps1 doctor     diagnose why logs are not arriving (add -Fix to apply safe fixes)
    .\scripts\windows\kira.ps1 backup     dump the database to .runtime\backups (keeps the newest 14)
    .\scripts\windows\kira.ps1 restore -File <dump>   restore a backup (stops Kira's apps first)
+   .\scripts\windows\kira.ps1 import -File <logs>   load old log files (.log / .gz) into the report history
    .\scripts\windows\kira.ps1 update      [-Check] [-Force]   download and install the latest release (backs up first; -Check only looks)
    .\scripts\windows\kira.ps1 firewall   open 8080 and 5514 on Domain/Private profiles (run as Administrator)
    .\scripts\windows\kira.ps1 autostart  start Kira when this user logs on
    .\scripts\windows\kira.ps1 service    run Kira at boot as SYSTEM (admin shell; -Remove to undo)
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '')
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback', 'import')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '', [string]$Firewall = '')
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -397,6 +398,22 @@ switch ($Command) {
         if ($code -gt 1) { throw "pg_restore failed (exit $code)" }
         Write-Host 'Restore finished. Start Kira again: .\scripts\windows\kira.ps1 start' -ForegroundColor Green
     }
+    'import' {
+        if (-not $File -or -not (Test-Path $File)) { throw 'Usage: .\scripts\windows\kira.ps1 import -File C:\logs\*.log.gz [-Firewall <name>]' }
+        $cfg = Read-KiraEnv
+        $pgBin = Find-PgBin $cfg
+        if (-not (Test-PgRunning $pgBin)) { throw 'PostgreSQL is not running. Run: .\scripts\windows\kira.ps1 start' }
+        $ingest = Join-Path $Root 'target\release\sfos-ingest.exe'
+        $files = @(Get-ChildItem -Path $File -File | Sort-Object Name | ForEach-Object { $_.FullName })
+        $port = if ($cfg['PG_PORT']) { $cfg['PG_PORT'] } else { '55432' }
+        foreach ($k in $cfg.Keys) { if ($cfg[$k] -ne '') { Set-Item -Path "Env:$k" -Value $cfg[$k] } }
+        $env:DATABASE_URL = "postgres://${DbUser}@127.0.0.1:${port}/${DbName}"
+        $env:DATABASE_PASSWORD = Get-DbPassword $cfg
+        $extra = if ($Firewall) { @('--firewall', $Firewall) } else { @() }
+        & $ingest import-logs @extra @files
+        if ($LASTEXITCODE -ne 0) { throw "Import failed (exit $LASTEXITCODE); nothing was imported" }
+    }
+
     'firewall' {
         $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         if (-not $admin) { throw 'Run this in an Administrator PowerShell.' }

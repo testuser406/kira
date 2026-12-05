@@ -286,6 +286,15 @@ pub struct AlertInstance {
     pub acknowledged_by: Option<String>,
 }
 
+/// What `import_history` did with the events it was given.
+#[derive(Debug, Default, Clone)]
+pub struct ImportStats {
+    pub imported: u64,
+    pub hours: u64,
+    pub already_present: u64,
+    pub out_of_range: u64,
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: Pool,
@@ -1350,6 +1359,107 @@ impl Store {
 
     /// Load a `hourly_activity_*.csv.gz` archive back. Existing rows are kept. Fails, changing nothing, when
     /// a row is older than its firewall's history limit (the next maintenance pass would delete it again).
+    /// Load old log events straight into the report history (`hourly_activity`). Raw events are not kept.
+    /// Hours that already hold data are skipped, so nothing is counted twice and a re-run is harmless.
+    /// Everything happens in one transaction.
+    pub async fn import_history<I>(&self, tenant_id: Uuid, batches: I) -> Result<ImportStats>
+    where
+        I: IntoIterator<Item = Result<Vec<Event>>>,
+    {
+        let mut client = self.pool.get().await?;
+        let days: i32 = client
+            .query_one(
+                "SELECT coalesce(history_days, 400) FROM tenants WHERE id = $1",
+                &[&tenant_id],
+            )
+            .await?
+            .get(0);
+        let mut tx = client.transaction().await?;
+        let present: std::collections::HashSet<i64> = tx
+            .query(
+                "SELECT extract(epoch FROM hour)::bigint FROM hourly_activity
+                 WHERE tenant_id = $1 AND dimension = 'overview'
+                 UNION
+                 SELECT extract(epoch FROM date_trunc('hour', bucket))::bigint FROM minute_rollups
+                 WHERE tenant_id = $1 AND dimension = 'overview'",
+                &[&tenant_id],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        let columns = crate::copy::COLUMNS.join(", ");
+        tx.batch_execute(&format!(
+            "CREATE TEMP TABLE event_batch ON COMMIT DROP AS SELECT {columns} FROM events WITH NO DATA;
+             CREATE TEMP TABLE import_minutes (LIKE minute_rollups INCLUDING ALL) ON COMMIT DROP"
+        ))
+        .await?;
+        // The live rollup statement, pointed at the staging table.
+        let rollup = Self::MINUTE_ROLLUP_BATCH_SQL
+            .replace("INTO minute_rollups", "INTO import_minutes")
+            .replace("minute_rollups.", "import_minutes.");
+        let oldest = Utc::now() - chrono::Duration::days(days.into());
+        // The last two hours belong to the live collector.
+        let newest = Utc::now() - chrono::Duration::hours(2);
+        let mut stats = ImportStats::default();
+        let mut hours = std::collections::HashSet::new();
+        for batch in batches {
+            let mut events = batch?;
+            events.retain(|e| {
+                if e.ts < oldest || e.ts >= newest {
+                    stats.out_of_range += 1;
+                    return false;
+                }
+                let hour = e.ts.timestamp().div_euclid(3600) * 3600;
+                if present.contains(&hour) {
+                    stats.already_present += 1;
+                    return false;
+                }
+                hours.insert(hour);
+                true
+            });
+            if events.is_empty() {
+                continue;
+            }
+            tx.batch_execute("TRUNCATE event_batch").await?;
+            let sink = tx
+                .copy_in(crate::copy::copy_statement_for("event_batch").as_str())
+                .await?;
+            let mut sink = std::pin::pin!(sink);
+            let mut buf = String::with_capacity(events.len() * 512);
+            for event in &events {
+                crate::copy::encode_row(tenant_id, event, &mut buf);
+            }
+            sink.send(bytes::Bytes::from(buf)).await?;
+            sink.as_mut().finish().await?;
+            tx.execute(rollup.as_str(), &[]).await?;
+            Self::insert_web_extracts(&mut tx, tenant_id, &events, false).await?;
+            stats.imported += events.len() as u64;
+        }
+        stats.hours = hours.len() as u64;
+        tx.execute(
+            "INSERT INTO hourly_activity
+                 (tenant_id, hour, dimension, key, events, allowed, blocked, bytes_up, bytes_down, minutes)
+             SELECT tenant_id, date_trunc('hour', bucket), dimension, key,
+                    sum(events), sum(allowed), sum(blocked), sum(bytes_up), sum(bytes_down), count(DISTINCT bucket)
+             FROM import_minutes GROUP BY 1, 2, 3, 4
+             ON CONFLICT (tenant_id, hour, dimension, key) DO NOTHING",
+            &[],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO search_keys (tenant_id, dimension, key, last_seen)
+             SELECT tenant_id, dimension, key, max(date_trunc('hour', bucket)) FROM import_minutes
+             WHERE dimension = ANY($1) GROUP BY tenant_id, dimension, key
+             ON CONFLICT (tenant_id, dimension, key)
+             DO UPDATE SET last_seen = GREATEST(search_keys.last_seen, EXCLUDED.last_seen)",
+            &[&SEARCH_DIMENSIONS.to_vec()],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(stats)
+    }
+
     pub async fn restore_hourly_archive(&self, path: &std::path::Path) -> Result<u64> {
         use futures_util::SinkExt;
         use std::io::Read;
