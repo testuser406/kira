@@ -1634,9 +1634,7 @@ pub async fn create_report_schedule(
     }
     // Validate cron schedule and compute initial next_run
     let now = Utc::now();
-    let next_run = payload
-        .cron_schedule
-        .parse::<cron::Schedule>()
+    let next_run = parse_cron(&payload.cron_schedule)
         .ok()
         .and_then(|schedule| schedule.after(&now).take(1).next())
         .ok_or_else(|| {
@@ -1703,8 +1701,7 @@ pub async fn update_report_schedule(
         .unwrap_or(existing.cron_schedule.clone());
     let next_run = if payload.cron_schedule.is_some() {
         Some(
-            cron_schedule
-                .parse::<cron::Schedule>()
+            parse_cron(&cron_schedule)
                 .ok()
                 .and_then(|s| s.after(&now).take(1).next())
                 .ok_or_else(|| {
@@ -2588,16 +2585,51 @@ pub async fn generate_report_on_demand(
         .map_err(|e| ApiError::internal(anyhow::anyhow!("failed to build response: {e}")))
 }
 
+/// The usual five-field cron line (minute hour day month weekday, 0 = Sunday), or the six/seven-field
+/// form with seconds. The `cron` crate only reads the latter and counts weekdays from 1.
+fn parse_cron(text: &str) -> Result<cron::Schedule, cron::error::Error> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    if fields.len() != 5 {
+        return text.parse();
+    }
+    const DAYS: [&str; 8] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+    let weekday = fields[4]
+        .split(',')
+        .map(|part| {
+            let (range, step) = part
+                .split_once('/')
+                .map_or((part, None), |(r, s)| (r, Some(s)));
+            let range = range
+                .split('-')
+                .map(|d| {
+                    d.parse::<usize>()
+                        .ok()
+                        .and_then(|n| DAYS.get(n).copied())
+                        .unwrap_or(d)
+                })
+                .collect::<Vec<_>>()
+                .join("-");
+            match step {
+                Some(step) => format!("{range}/{step}"),
+                None => range,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("0 {} {weekday}", fields[..4].join(" ")).parse()
+}
+
 /// `filters.recipient_departments` (address -> department): one copy per recipient, limited to their
 /// department. Anyone not listed gets nothing, so a typo cannot leak the whole organisation.
 fn scoped_schedules(schedule: &ReportSchedule) -> Result<Option<Vec<ReportSchedule>>, String> {
     let Some(map) = schedule.filters.get("recipient_departments") else {
         return Ok(None);
     };
-    if !matches!(
-        schedule.report_subtype.as_deref(),
-        Some("department" | "safeguarding")
-    ) {
+    let subtype = schedule
+        .report_subtype
+        .as_deref()
+        .or_else(|| schedule.filters.get("report_subtype")?.as_str());
+    if !matches!(subtype, Some("department" | "safeguarding")) {
         return Err(
             "recipient_departments works with the department and safeguarding reports only".into(),
         );
@@ -2841,9 +2873,7 @@ async fn send_one_report(
 
     // Update schedule last_run/next_run
     // Compute next_run from the cron schedule (falls back to +1 hour if parsing fails)
-    let next_run = schedule
-        .cron_schedule
-        .parse::<cron::Schedule>()
+    let next_run = parse_cron(&schedule.cron_schedule)
         .ok()
         .and_then(|schedule| schedule.after(&now).take(1).next())
         .unwrap_or_else(|| now + Duration::hours(1));
@@ -3027,5 +3057,36 @@ mod tests {
             RETENTION_CHOICES_HOURS, &sorted,
             "choices must be sorted ascending"
         );
+    }
+}
+
+#[cfg(test)]
+mod cron_tests {
+    use super::parse_cron;
+    use chrono::{Datelike, Timelike, Utc, Weekday};
+
+    #[test]
+    fn five_field_lines_follow_unix_weekdays() {
+        let monday = parse_cron("30 8 * * 1").expect("parse");
+        let next = monday.upcoming(Utc).next().expect("next");
+        assert_eq!(
+            (next.weekday(), next.hour(), next.minute()),
+            (Weekday::Mon, 8, 30)
+        );
+        let sunday = parse_cron("0 7 * * 0").expect("parse");
+        assert_eq!(
+            sunday.upcoming(Utc).next().expect("next").weekday(),
+            Weekday::Sun
+        );
+        for ok in [
+            "0 * * * *",
+            "*/15 * * * *",
+            "0 8 * * 1-5",
+            "0 8 * * MON,FRI",
+            "0 0 8 * * Mon",
+        ] {
+            assert!(parse_cron(ok).is_ok(), "{ok}");
+        }
+        assert!(parse_cron("every day").is_err());
     }
 }

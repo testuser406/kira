@@ -1596,7 +1596,7 @@ impl Store {
         let client = self.pool.get().await?;
         let rows = client
             .query(
-                "SELECT id, tenant_id, name, description, cron_schedule, format, recipients, filters, report_type, enabled, last_run, next_run, created_at, updated_at
+                "SELECT id, tenant_id, name, description, cron_schedule, format, recipients, filters, report_type, report_subtype, enabled, last_run, next_run, created_at, updated_at
                  FROM report_schedules
                  WHERE report_type = 'scheduled' AND enabled AND (next_run IS NULL OR next_run <= $1)",
                 &[&now],
@@ -2135,5 +2135,40 @@ impl Store {
             )
             .await?;
         Ok(rows.iter().map(WebhookDelivery::from).collect())
+    }
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn due_schedules_load_with_their_subtype() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, 2).expect("connect");
+        store.migrate().await.expect("migrate");
+        let slug = format!("due-{}", uuid::Uuid::new_v4().simple());
+        let tenant = store.ensure_tenant(&slug, &slug).await.expect("tenant").id;
+        let client = store.pool().get().await.expect("client");
+        client
+            .execute(
+                "INSERT INTO report_schedules (tenant_id, name, cron_schedule, format, recipients, filters, report_type, report_subtype, enabled)
+                 VALUES ($1, 'weekly', '0 0 8 * * Mon', 'pdf', '[]', '{}', 'scheduled', 'department', true)",
+                &[&tenant],
+            )
+            .await
+            .expect("insert");
+        let due = store
+            .get_due_report_schedules(Utc::now())
+            .await
+            .expect("due");
+        let mine = due.iter().find(|s| s.tenant_id == tenant).expect("listed");
+        assert_eq!(mine.report_subtype.as_deref(), Some("department"));
+        client
+            .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
+            .await
+            .expect("clean");
     }
 }

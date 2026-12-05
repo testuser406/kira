@@ -186,6 +186,12 @@ def main():
     st, _ = admin.call("DELETE", "/api/v1/productivity/guidelines?kind=site&key=e2e-test.example")
     check("admin can delete a guideline", st == 200)
 
+    # ---- cron schedules (v1.35.2): checked again at the end, after the scheduler has had time to run
+    st, sch = admin.call("POST", "/api/v1/reports/schedules", {"name": "e2e-cron", "cron_schedule": "* * * * *", "format": "csv",
+                                                              "filters": {"from": "1h", "to": "now"}, "recipients": [], "enabled": True})
+    sched_id = (sch.get("id") or (sch.get("schedule") or {}).get("id")) if st == 200 else None
+    check("five-field cron schedule accepted", bool(sched_id), f"{st} {str(sch)[:200]}")
+
     # ---- AI tool usage and URL prompts (v1.34)
     send_tcp(host, int(port), [line(datetime.now(timezone.utc), log_type="Content Filtering", log_component="HTTP",
                                     user_name=tag + "-alice", src_ip=ip_known, dst_ip="93.184.216.50", dst_port=443, protocol="TCP",
@@ -494,6 +500,17 @@ def main():
     # ---- per firewall history (v1.33)
     check("unknown firewall history is 404", admin.call("PUT", "/api/v1/firewalls/no-such-fw/history", {"days": 90})[0] == 404)
     check("history days are bounded", admin.call("PUT", "/api/v1/firewalls/no-such-fw/history", {"days": 5})[0] == 400)
+
+    if sched_id:
+        ran = []
+        for _ in range(45):
+            st, res = admin.call("GET", f"/api/v1/reports/schedules/{sched_id}/results")
+            ran = res.get("results", []) if st == 200 else []
+            if ran:
+                break
+            time.sleep(2)
+        check("the scheduler ran the due report", bool(ran), f"{st} {str(res)[:200]}")
+        admin.call("DELETE", f"/api/v1/reports/schedules/{sched_id}")
 
     # ---- rate limiting last (it would lock this IP out)
     if not a.skip_ratelimit:

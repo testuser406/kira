@@ -6,6 +6,14 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.35.2]
+
+### Fixed
+- **Scheduled reports never ran.** Loading due schedules failed on a missing column, which also stopped the background
+  scheduler, so alert rules were no longer checked until the API was restarted. Both work again.
+- The usual five-field cron line (for example `0 8 * * 1`, including the form's default) was rejected. It is now accepted.
+- Per-recipient department scoping also works when the report type is set only in the filters.
+
 ## [1.35.1]
 
 ### Security
