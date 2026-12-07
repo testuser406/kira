@@ -112,9 +112,30 @@ pub async fn url_archive_settings(state: &AppState) -> (i64, bool) {
     (days, strip)
 }
 
-pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub async fn get_settings(
+    State(state): State<AppState>,
+    axum::Extension(cu): axum::Extension<CurrentUser>,
+) -> Result<Json<Value>, ApiError> {
     let (days, strip) = url_archive_settings(&state).await;
+    let mut email = json!({});
+    if cu.0.role == "admin" {
+        if let Ok(client) = state.store.pool().get().await {
+            for key in [
+                "dashboard_email_to",
+                "dashboard_email_at",
+                "dashboard_email_period",
+            ] {
+                if let Ok(Some(r)) = client
+                    .query_opt("SELECT value FROM app_settings WHERE key = $1", &[&key])
+                    .await
+                {
+                    email[key] = r.get::<_, String>(0).into();
+                }
+            }
+        }
+    }
     Ok(Json(json!({
+        "dashboard_email": email,
         "mask_users": get_bool(&state, "mask_users").await,
         "url_archive_days": days,
         "url_archive_strip_query": strip,
@@ -125,6 +146,12 @@ pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, 
 pub struct SettingsBody {
     pub mask_users: Option<bool>,
     pub dashboard_refresh_minutes: Option<i64>,
+    /// Comma separated recipients of the daily chart snapshot e-mail (empty = off).
+    pub dashboard_email_to: Option<String>,
+    /// "HH:MM" server time to send it; empty = off.
+    pub dashboard_email_at: Option<String>,
+    /// today, 7d or 30d.
+    pub dashboard_email_period: Option<String>,
     /// Days of URL archive kept (0 turns it off); applied by the collector within a few minutes.
     pub url_archive_days: Option<i64>,
     /// Drop everything after `?` or `#` before archiving (smaller, fewer duplicates).
@@ -139,6 +166,30 @@ pub async fn put_settings(
 ) -> Result<Json<Value>, ApiError> {
     // Non-GET requests already require the administrator role (auth middleware).
     let mut values: Vec<(&str, String)> = Vec::new();
+    if let Some(to) = b.dashboard_email_to.as_deref().map(str::trim) {
+        let list: Vec<&str> = to
+            .split([',', ';', ' '])
+            .filter(|s| !s.is_empty())
+            .collect();
+        if list.len() > 20 || list.iter().any(|a| !a.contains('@') || a.len() > 200) {
+            return Err(ApiError::bad_request(
+                "recipients must be e-mail addresses (at most 20)",
+            ));
+        }
+        values.push(("dashboard_email_to", list.join(",")));
+    }
+    if let Some(at) = b.dashboard_email_at.as_deref().map(str::trim) {
+        if !at.is_empty() && crate::dashboard::parse_at(at).is_none() {
+            return Err(ApiError::bad_request("e-mail time must be HH:MM"));
+        }
+        values.push(("dashboard_email_at", at.to_string()));
+    }
+    if let Some(p) = b.dashboard_email_period.as_deref() {
+        if !crate::dashboard::PERIODS.contains(&p) {
+            return Err(ApiError::bad_request("period must be today, 7d or 30d"));
+        }
+        values.push(("dashboard_email_period", p.to_string()));
+    }
     if let Some(d) = b.url_archive_days {
         if !(0..=365).contains(&d) {
             return Err(ApiError::bad_request("URL archive days must be 0 to 365"));

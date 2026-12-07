@@ -284,6 +284,14 @@ async fn main() -> Result<()> {
         .route("/share/{token}", get(share::open))
         .route("/api/v1/audit", get(settings::audit))
         .route("/api/v1/dashboard", get(dashboard::get))
+        .route(
+            "/api/v1/charts/layout",
+            get(dashboard::get_layout).put(dashboard::put_layout),
+        )
+        .route(
+            "/api/v1/dashboard/email",
+            axum::routing::post(dashboard::email_now),
+        )
         .route("/api/v1/reports/summary", get(summary::summary_report))
         .route("/api/v1/search", get(investigate::search))
         .route("/api/v1/investigate/user", get(investigate::user_timeline))

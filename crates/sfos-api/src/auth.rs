@@ -340,7 +340,8 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
     let read_only = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     let self_service = path == "/api/v1/auth/logout"
         || path == "/api/v1/auth/password"
-        || path.starts_with("/api/v1/auth/totp");
+        || path.starts_with("/api/v1/auth/totp")
+        || path == "/api/v1/charts/layout";
     if user.role != "admin" && !self_service && (!read_only || path.starts_with("/api/v1/users")) {
         return json_error(StatusCode::FORBIDDEN, "administrator role required");
     }

@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.40.0]
+
+### Added
+- Charts page: **Choose charts** (show/hide and reorder, saved per account and used on every device), click a bar
+  to open the matching search or URL archive, **TV mode** (full screen, updates by itself, Esc exits), and
+  **E-mail the snapshot** (plain-text totals and top lists, daily at a set time or Send now; needs SMTP settings).
+- API: `GET/PUT /api/v1/charts/layout` (any signed-in user), `POST /api/v1/dashboard/email`; settings
+  `dashboard_email_to`, `dashboard_email_at`, `dashboard_email_period`.
+
 ## [1.39.0]
 
 ### Added

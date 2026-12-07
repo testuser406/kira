@@ -40,11 +40,11 @@ function Trend({ title, data, lines, format, hourly }: {
   );
 }
 
-function Top({ title, rows, metric, color }: { title: string; rows: { key: string }[]; metric: "events" | "bytes" | "blocked"; color: string }) {
+function Top({ title, rows, metric, color, link }: { title: string; rows: { key: string }[]; metric: "events" | "bytes" | "blocked"; color: string; link?: (key: string) => string }) {
   const format = metric === "bytes" ? fmtBytes : fmtNumber;
   return (
     <Card>
-      <CardHeader title={title} hint={metric === "bytes" ? "by traffic" : metric === "blocked" ? "by blocked requests" : "by requests"} />
+      <CardHeader title={title} hint={`${metric === "bytes" ? "by traffic" : metric === "blocked" ? "by blocked requests" : "by requests"}${link ? ", click a bar for details" : ""}`} />
       {rows.length === 0 ? <Empty title="No data for this period" /> : (
         <div className="px-2 pb-3" style={{ height: Math.max(120, rows.length * 28 + 24) }}>
           <ResponsiveContainer width="100%" height="100%">
@@ -52,11 +52,76 @@ function Top({ title, rows, metric, color }: { title: string; rows: { key: strin
               <XAxis type="number" allowDecimals={false} tickFormatter={format} tick={AXIS} />
               <YAxis type="category" dataKey="key" width={130} tick={AXIS} interval={0} tickFormatter={(k: string) => (k.length > 20 ? `${k.slice(0, 19)}…` : k)} />
               <Tooltip contentStyle={TIP} cursor={{ fill: "rgba(255,255,255,0.04)" }} formatter={(v) => format(Number(v))} />
-              <Bar dataKey={metric} fill={color} radius={[0, 4, 4, 0]} />
+              <Bar dataKey={metric} fill={color} radius={[0, 4, 4, 0]} cursor={link ? "pointer" : undefined}
+                onClick={link ? (d) => { const k = (d.payload as { key?: string } | undefined)?.key; if (k) window.location.hash = link(k); } : undefined} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       )}
+    </Card>
+  );
+}
+
+const NAMES: Record<string, string> = { traffic: "Traffic", requests: "Requests", users: "Top users", sites: "Top sites", categories: "Web categories", applications: "Applications", productivity: "Productivity", blocked_sites: "Blocked sites", threats: "Threats" };
+const DEFAULT_ORDER = Object.keys(NAMES);
+const q = (k: string) => `/search?q=${encodeURIComponent(k)}`;
+
+function Customise({ order, hidden, onSave, onClose }: { order: string[]; hidden: string[]; onSave: (o: string[], h: string[]) => Promise<void>; onClose: () => void }) {
+  const [o, setO] = useState(order);
+  const [h, setH] = useState(hidden);
+  const move = (i: number, d: number) => setO((cur) => { const n = [...cur]; const j = i + d; if (j < 0 || j >= n.length) return cur; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  return (
+    <Card>
+      <CardHeader title="Choose your charts" hint="Saved for your account and used on every device" />
+      <ul className="grid gap-1 px-5 pb-3 text-sm text-slate-300 md:grid-cols-2">
+        {o.map((id, i) => (
+          <li key={id} className="flex items-center gap-2">
+            <input type="checkbox" aria-label={`Show ${NAMES[id]}`} checked={!h.includes(id)} onChange={(e) => setH((cur) => (e.target.checked ? cur.filter((x) => x !== id) : [...cur, id]))} />
+            <span className="w-40">{NAMES[id]}</span>
+            <button type="button" aria-label={`Move ${NAMES[id]} up`} disabled={i === 0} onClick={() => move(i, -1)} className="rounded border border-white/10 px-2 text-xs disabled:opacity-30">Up</button>
+            <button type="button" aria-label={`Move ${NAMES[id]} down`} disabled={i === o.length - 1} onClick={() => move(i, 1)} className="rounded border border-white/10 px-2 text-xs disabled:opacity-30">Down</button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2 px-5 pb-4">
+        <Button size="sm" onClick={() => void onSave(o, h).then(onClose)}>Save</Button>
+        <Button size="sm" variant="secondary" onClick={() => { setO(DEFAULT_ORDER); setH([]); }}>Reset</Button>
+        <Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
+      </div>
+    </Card>
+  );
+}
+
+function EmailCard({ tenant }: { tenant: string }) {
+  const [to, setTo] = useState("");
+  const [at, setAt] = useState("");
+  const [period, setPeriod] = useState("7d");
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/v1/settings", { credentials: "same-origin" }).then((r) => r.json()).then((b: { dashboard_email?: { dashboard_email_to?: string; dashboard_email_at?: string; dashboard_email_period?: string } }) => {
+      setTo(b.dashboard_email?.dashboard_email_to ?? ""); setAt(b.dashboard_email?.dashboard_email_at ?? ""); setPeriod(b.dashboard_email?.dashboard_email_period ?? "7d");
+    }).catch(() => undefined);
+  }, []);
+  const save = async () => {
+    const r = await fetch("/api/v1/settings", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ dashboard_email_to: to, dashboard_email_at: at, dashboard_email_period: period }) });
+    setMsg(r.ok ? (to && at ? `Saved. Sent every day at ${at} (server time).` : "Saved. Daily e-mail is off.") : ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+  };
+  const sendNow = async () => {
+    const r = await fetch(`/api/v1/dashboard/email${tenant ? `?tenant=${encodeURIComponent(tenant)}` : ""}`, { method: "POST", credentials: "same-origin" });
+    const b = (await r.json().catch(() => ({}))) as { error?: string; sent_to?: string[] };
+    setMsg(r.ok ? `Sent to ${(b.sent_to ?? []).join(", ")}` : b.error ?? `HTTP ${r.status}`);
+  };
+  return (
+    <Card>
+      <CardHeader title="E-mail the snapshot" hint="A plain-text summary with the totals and top lists. Needs SMTP_* settings in kira.env." />
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-4 text-xs text-slate-300">
+        <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="name@company.com, other@company.com" aria-label="Recipients" className={`${field} w-72`} />
+        <select className={field} aria-label="Snapshot period" value={period} onChange={(e) => setPeriod(e.target.value)}>{PERIODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <label className="flex items-center gap-1">Every day at <input type="time" className={field} value={at} onChange={(e) => setAt(e.target.value)} aria-label="Send time (server clock)" /></label>
+        <Button size="sm" onClick={() => void save()}>Save</Button>
+        <Button size="sm" variant="secondary" onClick={() => void sendNow()}>Send now</Button>
+        {msg ? <span className="text-slate-400">{msg}</span> : null}
+      </div>
     </Card>
   );
 }
@@ -68,6 +133,29 @@ export function ChartsPage({ tenant }: { tenant: string }) {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState("10");
   const [at, setAt] = useState("07:00");
+  const [order, setOrder] = useState<string[]>(DEFAULT_ORDER);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [tv, setTv] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/v1/charts/layout", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((b: { order: string[]; hidden: string[] } | null) => {
+      if (!b) return;
+      // Charts added in a later version appear at the end for people who saved a layout before.
+      setOrder([...b.order, ...DEFAULT_ORDER.filter((id) => !b.order.includes(id))]);
+      setHidden(b.hidden);
+    }).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (!tv) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setTv(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [tv]);
+  const saveLayout = async (o: string[], h: string[]) => {
+    const r = await fetch("/api/v1/charts/layout", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ order: o, hidden: h }) });
+    if (r.ok) { setOrder(o); setHidden(h); } else setError(`Could not save the layout (HTTP ${r.status})`);
+  };
 
   const load = useCallback(async (refresh = false) => {
     try {
@@ -102,6 +190,39 @@ export function ChartsPage({ tenant }: { tenant: string }) {
   };
 
   const hourly = period === "today";
+  const render = (id: string, d: Data) => {
+    switch (id) {
+      case "traffic": return <Trend key={id} title="Traffic" data={d.series} hourly={hourly} format={fmtBytes} lines={[{ key: "down", name: "Download", color: "#34d399" }, { key: "up", name: "Upload", color: "#38bdf8" }]} />;
+      case "requests": return <Trend key={id} title="Requests" data={d.series} hourly={hourly} format={fmtNumber} lines={[{ key: "allowed", name: "Allowed", color: "#34d399" }, { key: "blocked", name: "Blocked", color: "#fb7185" }]} />;
+      case "users": return <Top key={id} title="Top users" rows={d.users} metric="bytes" color="#34d399" link={q} />;
+      case "sites": return <Top key={id} title="Top sites" rows={d.sites} metric="events" color="#38bdf8" link={(k) => `/urls?domain=${encodeURIComponent(k)}`} />;
+      case "categories": return <Top key={id} title="Web categories" rows={d.categories} metric="events" color="#a78bfa" link={q} />;
+      case "applications": return <Top key={id} title="Applications" rows={d.applications} metric="bytes" color="#fbbf24" link={q} />;
+      case "productivity": return <Top key={id} title="Productivity" rows={d.productivity} metric="events" color="#2dd4bf" />;
+      case "blocked_sites": return <Top key={id} title="Blocked sites" rows={d.blocked_sites} metric="blocked" color="#fb7185" link={(k) => `/urls?domain=${encodeURIComponent(k)}`} />;
+      default: return <Top key={id} title="Threats" rows={d.threats} metric="events" color="#f43f5e" link={q} />;
+    }
+  };
+  const shown = order.filter((id) => !hidden.includes(id));
+  const body = data ? (
+    <div className={`grid gap-4 ${tv ? "xl:grid-cols-3" : ""} lg:grid-cols-2`}>{shown.map((id) => render(id, data))}</div>
+  ) : null;
+  if (tv) {
+    return (
+      <div className="fixed inset-0 z-50 overflow-auto bg-[#070b14] p-6" data-testid="charts-tv">
+        <div className="mb-4 flex items-center gap-3 text-sm text-slate-400">
+          <span className="text-lg font-semibold text-slate-100">Kira</span>
+          {PERIODS.map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}
+              className={`rounded-lg border px-3 py-1 text-xs ${period === value ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200" : "border-white/10 text-slate-400"}`}>{label}</button>
+          ))}
+          <span className="ml-auto">{data ? `Updated ${new Date(data.generated).toLocaleString()}` : "Loading..."} · updates by itself</span>
+          <Button size="sm" variant="secondary" onClick={() => setTv(false)}>Exit (Esc)</Button>
+        </div>
+        {body}
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -111,6 +232,8 @@ export function ChartsPage({ tenant }: { tenant: string }) {
         ))}
         <span className="ml-auto">{data ? `Updated ${new Date(data.generated).toLocaleString()}` : "Loading..."}</span>
         <Button size="sm" variant="secondary" onClick={() => void load(true)}>Update charts</Button>
+        <Button size="sm" variant="secondary" onClick={() => setEditing((v) => !v)}>Choose charts</Button>
+        <Button size="sm" variant="secondary" onClick={() => { setTv(true); void document.documentElement.requestFullscreen?.()?.catch(() => undefined); }}>TV mode</Button>
         {isAdmin ? (
           <>
             <select className={field} aria-label="Refresh schedule" value={mode} onChange={(e) => void save(e.target.value, at)}>
@@ -123,23 +246,9 @@ export function ChartsPage({ tenant }: { tenant: string }) {
         ) : null}
       </div>
       {error ? <p role="alert" className="text-xs text-rose-300">{error}</p> : null}
-      {data ? (
-        <>
-          <div className="grid gap-4 xl:grid-cols-2">
-            <Trend title="Traffic" data={data.series} hourly={hourly} format={fmtBytes} lines={[{ key: "down", name: "Download", color: "#34d399" }, { key: "up", name: "Upload", color: "#38bdf8" }]} />
-            <Trend title="Requests" data={data.series} hourly={hourly} format={fmtNumber} lines={[{ key: "allowed", name: "Allowed", color: "#34d399" }, { key: "blocked", name: "Blocked", color: "#fb7185" }]} />
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Top title="Top users" rows={data.users} metric="bytes" color="#34d399" />
-            <Top title="Top sites" rows={data.sites} metric="events" color="#38bdf8" />
-            <Top title="Web categories" rows={data.categories} metric="events" color="#a78bfa" />
-            <Top title="Applications" rows={data.applications} metric="bytes" color="#fbbf24" />
-            <Top title="Productivity" rows={data.productivity} metric="events" color="#2dd4bf" />
-            <Top title="Blocked sites" rows={data.blocked_sites} metric="blocked" color="#fb7185" />
-            <Top title="Threats" rows={data.threats} metric="events" color="#f43f5e" />
-          </div>
-        </>
-      ) : null}
+      {editing ? <Customise order={order} hidden={hidden} onSave={saveLayout} onClose={() => setEditing(false)} /> : null}
+      {body}
+      {isAdmin ? <EmailCard tenant={tenant} /> : null}
     </div>
   );
 }

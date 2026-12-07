@@ -191,6 +191,7 @@ pub fn spawn(state: AppState) {
             let Ok(tenants) = state.store.list_tenants().await else {
                 continue;
             };
+            scheduled_email(&state).await;
             let now = Local::now().naive_local();
             let mut rolled = false;
             for tenant in tenants {
@@ -260,12 +261,318 @@ pub async fn get(
     Ok(Json(out))
 }
 
+/// Charts that can be shown, in the default order.
+pub const CHART_IDS: [&str; 9] = [
+    "traffic",
+    "requests",
+    "users",
+    "sites",
+    "categories",
+    "applications",
+    "productivity",
+    "blocked_sites",
+    "threats",
+];
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct Layout {
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub hidden: Vec<String>,
+}
+
+fn clean_layout(l: Layout) -> Layout {
+    let known = |ids: Vec<String>| {
+        let mut seen = Vec::<String>::new();
+        for id in ids {
+            if CHART_IDS.contains(&id.as_str()) && !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        seen
+    };
+    Layout {
+        order: known(l.order),
+        hidden: known(l.hidden),
+    }
+}
+
+/// GET /api/v1/charts/layout: this user's chart order and hidden charts (empty = default).
+pub async fn get_layout(
+    State(state): State<AppState>,
+    Extension(cu): Extension<CurrentUser>,
+) -> Result<Json<Value>, ApiError> {
+    let client = state.store.pool().get().await?;
+    let saved = client
+        .query_opt(
+            "SELECT value FROM app_settings WHERE key = $1",
+            &[&format!("charts_layout:{}", cu.0.id)],
+        )
+        .await?
+        .and_then(|r| serde_json::from_str::<Layout>(&r.get::<_, String>(0)).ok())
+        .map(clean_layout)
+        .unwrap_or(Layout {
+            order: vec![],
+            hidden: vec![],
+        });
+    Ok(Json(
+        json!({ "order": saved.order, "hidden": saved.hidden, "all": CHART_IDS }),
+    ))
+}
+
+/// PUT /api/v1/charts/layout: any signed-in user saves their own layout.
+pub async fn put_layout(
+    State(state): State<AppState>,
+    Extension(cu): Extension<CurrentUser>,
+    Json(body): Json<Layout>,
+) -> Result<Json<Value>, ApiError> {
+    let layout = clean_layout(body);
+    let client = state.store.pool().get().await?;
+    client
+        .execute(
+            "INSERT INTO app_settings (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            &[
+                &format!("charts_layout:{}", cu.0.id),
+                &serde_json::to_string(&layout).unwrap_or_default(),
+            ],
+        )
+        .await?;
+    Ok(Json(
+        json!({ "order": layout.order, "hidden": layout.hidden }),
+    ))
+}
+
+fn bar(value: i64, max: i64) -> String {
+    let n = if max > 0 {
+        ((value as f64 / max as f64) * 20.0).round() as usize
+    } else {
+        0
+    };
+    "#".repeat(n.min(20))
+}
+
+/// Plain-text version of a snapshot for e-mail: totals and the top lists with bars.
+pub fn snapshot_text(site: &str, v: &Value) -> String {
+    let period = match v["period"].as_str() {
+        Some("7d") => "last 7 days",
+        Some("30d") => "last 30 days",
+        _ => "today",
+    };
+    let sum = |k: &str| -> i64 {
+        v["series"]
+            .as_array()
+            .map(|s| s.iter().map(|p| p[k].as_i64().unwrap_or(0)).sum())
+            .unwrap_or(0)
+    };
+    let mut out = format!(
+        "Kira snapshot for {site} ({period})\nGenerated {}\n\nRequests allowed: {}   blocked: {}\nDownload: {}   Upload: {}\n",
+        v["generated"].as_str().unwrap_or(""),
+        sum("allowed"),
+        sum("blocked"),
+        crate::summary::fmt_bytes(sum("down") as f64),
+        crate::summary::fmt_bytes(sum("up") as f64),
+    );
+    for (key, title, metric) in [
+        ("users", "Top users (traffic)", "bytes"),
+        ("sites", "Top sites (requests)", "events"),
+        ("categories", "Web categories (requests)", "events"),
+        ("applications", "Applications (traffic)", "bytes"),
+        ("blocked_sites", "Blocked sites", "blocked"),
+        ("threats", "Threats", "events"),
+    ] {
+        let rows = v[key].as_array().cloned().unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        let max = rows
+            .iter()
+            .map(|r| r[metric].as_i64().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        out.push_str(&format!("\n{title}\n"));
+        for r in rows.iter().take(10) {
+            let n = r[metric].as_i64().unwrap_or(0);
+            let shown = if metric == "bytes" {
+                crate::summary::fmt_bytes(n as f64)
+            } else {
+                n.to_string()
+            };
+            out.push_str(&format!(
+                "  {:<28} {:>10}  {}\n",
+                r["key"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(28)
+                    .collect::<String>(),
+                shown,
+                bar(n, max)
+            ));
+        }
+    }
+    out
+}
+
+async fn email_setting(client: &tokio_postgres::Client, key: &str) -> Option<String> {
+    client
+        .query_opt("SELECT value FROM app_settings WHERE key = $1", &[&key])
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|v| !v.trim().is_empty())
+}
+
+fn recipients(text: &str) -> Vec<String> {
+    text.split([',', ';', ' ', '\n'])
+        .map(str::trim)
+        .filter(|s| s.contains('@'))
+        .map(String::from)
+        .collect()
+}
+
+async fn send_snapshot(
+    state: &AppState,
+    tenant: Uuid,
+    name: &str,
+) -> Result<Vec<String>, ApiError> {
+    let client = state.store.pool().get().await?;
+    let to = recipients(
+        &email_setting(&client, "dashboard_email_to")
+            .await
+            .unwrap_or_default(),
+    );
+    if to.is_empty() {
+        return Err(ApiError::bad_request(
+            "no snapshot e-mail recipients are set",
+        ));
+    }
+    let wanted = email_setting(&client, "dashboard_email_period")
+        .await
+        .unwrap_or_default();
+    let period = PERIODS.into_iter().find(|p| *p == wanted).unwrap_or("7d");
+    drop(client);
+    let value = match cached(tenant, period) {
+        Some((_, v)) => v,
+        None => refresh(state, tenant, period).await?,
+    };
+    let mut v = (*value).clone();
+    if crate::settings::get_bool(state, "mask_users").await {
+        if let Some(users) = v["users"].as_array_mut() {
+            crate::settings::mask_ranked(users);
+        }
+    }
+    let text = snapshot_text(name, &v);
+    let (st, list, subject) = (state.clone(), to.clone(), format!("Kira snapshot: {name}"));
+    tokio::task::spawn_blocking(move || crate::api::send_email(&st, &list, &subject, &text, None))
+        .await
+        .map_err(|e| ApiError::internal(anyhow::anyhow!("e-mail task failed: {e}")))??;
+    Ok(to)
+}
+
+/// POST /api/v1/dashboard/email: send the snapshot to the saved recipients now.
+pub async fn email_now(
+    State(state): State<AppState>,
+    Query(q): Query<DashboardQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let tenant = resolve_tenant(&state, q.tenant.as_deref()).await?;
+    let to = send_snapshot(&state, tenant.id, &tenant.name).await?;
+    Ok(Json(json!({ "sent_to": to })))
+}
+
+/// Once a day at the saved time, e-mail the snapshot of the default firewall.
+async fn scheduled_email(state: &AppState) {
+    let Ok(client) = state.store.pool().get().await else {
+        return;
+    };
+    let (Some(at), Some(_)) = (
+        email_setting(&client, "dashboard_email_at")
+            .await
+            .and_then(|t| parse_at(&t)),
+        email_setting(&client, "dashboard_email_to").await,
+    ) else {
+        return;
+    };
+    let now = Local::now();
+    let today = now.format("%Y-%m-%d").to_string();
+    if now.time() < at
+        || email_setting(&client, "dashboard_email_last")
+            .await
+            .as_deref()
+            == Some(&today)
+    {
+        return;
+    }
+    // Mark first: a failing SMTP server must not be retried every 30 seconds.
+    let _ = client
+        .execute(
+            "INSERT INTO app_settings (key, value) VALUES ('dashboard_email_last', $1)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            &[&today],
+        )
+        .await;
+    drop(client);
+    let tenant = match state.default_slug.as_deref() {
+        Some(slug) => state.store.tenant_by_slug(slug).await.ok().flatten(),
+        None => state.store.default_tenant().await.ok().flatten(),
+    };
+    if let Some(t) = tenant {
+        match send_snapshot(state, t.id, &t.name).await {
+            Ok(to) => tracing::info!(?to, "dashboard snapshot e-mailed"),
+            Err(err) => tracing::warn!(%err, "dashboard snapshot e-mail failed"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").expect("time")
+    }
+
+    #[test]
+    fn snapshot_text_lists_totals_and_bars() {
+        let v = json!({"period": "7d", "generated": "2026-12-07T00:00:00Z",
+            "series": [{"allowed": 3, "blocked": 1, "up": 10, "down": 2048}],
+            "users": [{"key": "amy", "events": 1, "bytes": 2000, "blocked": 0}],
+            "sites": [{"key": "example.com", "events": 4, "bytes": 0, "blocked": 0}]});
+        let t = snapshot_text("Head office", &v);
+        assert!(
+            t.contains("last 7 days") && t.contains("allowed: 3   blocked: 1"),
+            "{t}"
+        );
+        assert!(
+            t.contains("amy") && t.contains("####################"),
+            "{t}"
+        );
+        assert_eq!(
+            recipients("a@x.com; b@y.org nope"),
+            vec!["a@x.com", "b@y.org"]
+        );
+    }
+
+    #[test]
+    fn layout_keeps_only_known_unique_charts() {
+        let l = clean_layout(Layout {
+            order: vec![
+                "users".into(),
+                "bogus".into(),
+                "users".into(),
+                "traffic".into(),
+            ],
+            hidden: vec!["threats".into(), "x".into()],
+        });
+        assert_eq!(
+            (l.order, l.hidden),
+            (
+                vec!["users".to_string(), "traffic".to_string()],
+                vec!["threats".to_string()]
+            )
+        );
     }
 
     #[test]
