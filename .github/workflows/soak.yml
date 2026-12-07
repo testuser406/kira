@@ -1,0 +1,67 @@
+name: Soak test
+
+# Manual: sends logs at a steady rate for a long time and checks nothing was lost or slowed down.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to run
+        default: "60"
+      rate:
+        description: Lines per second
+        default: "5000"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+      ADMIN_PASSWORD: ci-admin-password-123
+      DROP_NOISE: conn_start,ip_spoof_broadcast
+      API_ADDR: 127.0.0.1:8080
+      SYSLOG_UDP_ADDR: 127.0.0.1:5514
+      SYSLOG_TCP_ADDR: 127.0.0.1:5514
+      HEALTH_ADDR: 127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: cargo build --release --locked
+      - name: Start
+        run: |
+          nohup target/release/sfos-ingest > ingest.log 2>&1 &
+          sleep 3
+          WEB_DIR=web/dist nohup target/release/sfos-api > api.log 2>&1 &
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && exit 0; sleep 1; done
+          cat ingest.log api.log; exit 1
+      - name: Soak
+        run: python3 scripts/soak-test.py fw1_samples.log --rate "${{ inputs.rate }}" --seconds $(( ${{ inputs.minutes }} * 60 ))
+      - name: Checks after the soak
+        run: |
+          python3 scripts/e2e-check.py --api http://127.0.0.1:8080 --collector http://127.0.0.1:8081 --syslog 127.0.0.1:5514 --user admin --password "$ADMIN_PASSWORD" --drop-noise "$DROP_NOISE"
+      - name: Database size and resource use
+        if: always()
+        run: |
+          psql "$DATABASE_URL" -c "SELECT pg_size_pretty(pg_database_size(current_database()))"
+          ps -o rss,cmd -C sfos-ingest,sfos-api
+          tail -n 20 ingest.log api.log

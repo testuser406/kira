@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.41.0]
+
+### Added
+- `scripts/browser-smoke.py`: opens every dashboard page in a real browser and fails on script errors, server
+  errors or empty pages; runs in CI.
+- `scripts/sanitize-log.py`: replaces users, private addresses, MACs, serials and URL queries in a firewall log so
+  it can be shared (same input maps to the same output, so counts still match).
+- "Soak test" workflow (manual, any length) that sends logs at a steady rate and checks the result and resource use.
+- `docs/parity-checklist.md`: what is built and what is still unverified against real data.
+
 ## [1.40.0]
 
 ### Added

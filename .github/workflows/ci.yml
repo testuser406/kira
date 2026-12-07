@@ -101,6 +101,15 @@ jobs:
         run: >
           python3 scripts/e2e-check.py --api http://127.0.0.1:8080 --https https://127.0.0.1:8443 --collector http://127.0.0.1:8081
           --syslog 127.0.0.1:5514 --user admin --password "$ADMIN_PASSWORD" --drop-noise "$DROP_NOISE"
+      - name: Every dashboard page opens without errors (real browser)
+        run: |
+          pip install --quiet playwright
+          playwright install --with-deps chromium
+          python3 scripts/browser-smoke.py --url http://127.0.0.1:8080 --password "$ADMIN_PASSWORD"
+      - name: Python script tests
+        run: |
+          python3 scripts/test_sanitize_log.py
+          python3 scripts/test_compare_fastvue.py
       - name: Logs on failure
         if: failure()
         run: tail -n 100 ingest.log api.log
