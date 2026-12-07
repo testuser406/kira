@@ -6,6 +6,12 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.43.1]
+
+### Security
+- serde_json 1.0.157 (fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650: stack overflow when parsing untrusted JSON, and
+  skipped validation of raw values) and pin-project-lite 0.2.19 (previous version was yanked).
+
 ## [1.43.0]
 
 ### Added
