@@ -142,6 +142,8 @@ jobs:
         run: |
           scripts/linux/kira.sh status
           scripts/linux/kira.sh backup
+          scripts/linux/kira.sh verify
+          if command -v crontab >/dev/null; then scripts/linux/kira.sh backup-schedule 02:00 && crontab -l | grep -q kira-backup && scripts/linux/kira.sh backup-schedule remove; fi
           scripts/linux/kira.sh size
           scripts/linux/kira.sh compact
           scripts/linux/kira.sh start
@@ -182,6 +184,10 @@ jobs:
           try {
             .\scripts\windows\kira.ps1 doctor
             .\scripts\windows\kira.ps1 backup
+            .\scripts\windows\kira.ps1 verify
+            .\scripts\windows\kira.ps1 backup-schedule -At 02:00
+            if (-not (schtasks /Query /TN KiraBackup 2>$null)) { throw 'backup task missing' }
+            .\scripts\windows\kira.ps1 backup-schedule -Remove
             try { .\scripts\windows\kira.ps1 update -Check } catch { Write-Warning "update check skipped: $_" }
             if (-not (Get-ChildItem .runtime\backups -Filter 'kira-*.dump')) { throw 'backup file missing' }
           } catch { throw "doctor failed: $_" }

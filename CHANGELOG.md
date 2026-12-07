@@ -6,6 +6,19 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.42.0]
+
+### Added
+- Copy archived exports to an S3-compatible bucket (`S3_*` settings, SigV4 signing, retry, `docs/archive-s3.md`).
+- TLS syslog listener (`SYSLOG_TLS_ADDR`, own certificate or a self-signed one).
+- Several collectors on one database: maintenance runs on one at a time (`docs/multi-collector.md`).
+- `kira.ps1` / `kira.sh`: `verify` (restores the newest backup into a scratch database and counts the data) and
+  `backup-schedule` (daily backup via Task Scheduler / crontab).
+- `AUDIT_RETENTION_DAYS`: the audit log is pruned (default 400 days, was kept forever).
+
+### Changed
+- **Audit log entries older than 400 days are deleted** unless `AUDIT_RETENTION_DAYS` is set higher.
+
 ## [1.41.0]
 
 ### Added

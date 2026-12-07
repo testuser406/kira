@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use sfos_core::{parse_with_options, Event};
-use tokio::io::AsyncReadExt;
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{mpsc, Semaphore};
 use uuid::Uuid;
 
@@ -68,6 +68,7 @@ pub async fn run_udp(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_tcp(
     listener: TcpListener,
     sources: Arc<SourceMap>,
@@ -76,6 +77,7 @@ pub async fn run_tcp(
     tz_offset_minutes: i32,
     keep_extended_attributes: bool,
     max_line: usize,
+    acceptor: Option<tokio_rustls::TlsAcceptor>,
 ) -> Result<()> {
     let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -91,19 +93,40 @@ pub async fn run_tcp(
         };
         let tx = tx.clone();
         let metrics = metrics.clone();
+        let acceptor = acceptor.clone();
         tokio::spawn(async move {
-            if let Err(err) = handle_tcp(
-                stream,
-                peer,
-                tenant_id,
-                tx,
-                metrics.clone(),
-                tz_offset_minutes,
-                keep_extended_attributes,
-                max_line,
-            )
-            .await
-            {
+            let result = match acceptor {
+                Some(acceptor) => match acceptor.accept(stream).await {
+                    Ok(secure) => {
+                        handle_tcp(
+                            secure,
+                            peer,
+                            tenant_id,
+                            tx,
+                            metrics.clone(),
+                            tz_offset_minutes,
+                            keep_extended_attributes,
+                            max_line,
+                        )
+                        .await
+                    }
+                    Err(err) => Err(anyhow::anyhow!("TLS handshake failed: {err}")),
+                },
+                None => {
+                    handle_tcp(
+                        stream,
+                        peer,
+                        tenant_id,
+                        tx,
+                        metrics.clone(),
+                        tz_offset_minutes,
+                        keep_extended_attributes,
+                        max_line,
+                    )
+                    .await
+                }
+            };
+            if let Err(err) = result {
                 tracing::debug!(%peer, %err, "tcp connection ended with error");
             }
             drop(permit);
@@ -112,8 +135,8 @@ pub async fn run_tcp(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn handle_tcp(
-    mut stream: TcpStream,
+async fn handle_tcp<S: AsyncRead + Unpin>(
+    mut stream: S,
     peer: SocketAddr,
     tenant_id: Uuid,
     tx: mpsc::Sender<Incoming>,

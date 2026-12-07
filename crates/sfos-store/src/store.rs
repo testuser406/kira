@@ -342,6 +342,17 @@ impl Store {
         Ok(got.then_some(client))
     }
 
+    /// With several collectors on one database only one should run maintenance (pruning, roll-ups, archive export)
+    /// at a time. The returned connection holds the lock until it is dropped.
+    pub async fn try_maintenance_lock(&self) -> Result<Option<deadpool_postgres::ClientWrapper>> {
+        let client = deadpool_postgres::Object::take(self.pool.get().await?);
+        let got: bool = client
+            .query_one("SELECT pg_try_advisory_lock(7262002)", &[])
+            .await?
+            .get(0);
+        Ok(got.then_some(client))
+    }
+
     /// Directory that receives gzip CSV exports of hourly data before it expires (None = just delete).
     pub fn set_archive_dir(&self, dir: Option<std::path::PathBuf>) {
         if let Ok(mut d) = self.archive_dir.lock() {
@@ -1299,6 +1310,18 @@ impl Store {
         ] {
             deleted += client.execute(sql, &[]).await?;
         }
+        // The audit log keeps 400 days unless AUDIT_RETENTION_DAYS says otherwise (30 to 3650).
+        let audit_days = std::env::var("AUDIT_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(400)
+            .clamp(30, 3650);
+        deleted += client
+            .execute(
+                "DELETE FROM audit_log WHERE ts < now() - make_interval(days => $1)",
+                &[&audit_days],
+            )
+            .await?;
         Ok(deleted)
     }
 
@@ -2253,6 +2276,34 @@ mod schedule_tests {
 #[cfg(test)]
 mod cleanup_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_one_collector_holds_the_maintenance_lock() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, 4).expect("connect");
+        let first = store.try_maintenance_lock().await.expect("lock");
+        assert!(first.is_some(), "free lock is granted");
+        assert!(
+            store.try_maintenance_lock().await.expect("lock").is_none(),
+            "second collector waits"
+        );
+        drop(first);
+        // The server notices the closed connection a moment later.
+        let mut again = None;
+        for _ in 0..20 {
+            again = store.try_maintenance_lock().await.expect("lock");
+            if again.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(
+            again.is_some(),
+            "lock is free again after the holder is gone"
+        );
+    }
 
     #[tokio::test]
     async fn stray_and_old_rows_are_removed() {

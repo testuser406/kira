@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Kira on Linux without Docker: own PostgreSQL cluster in .runtime/, collector + API as background processes.
 # Same commands as scripts/windows/kira.ps1:
-#   build | init | start | stop | status | logs | backup | restore FILE | size | compact | update | service install|remove
+#   build | init | start | stop | status | logs | backup | verify | backup-schedule HH:MM|remove | restore FILE | size | compact | update | service install|remove
 # Needs PostgreSQL server binaries (apt install postgresql, or set PG_BIN), curl, and a non-root user.
 # Settings live in kira.env next to this repository (copy kira.env.example).
 set -euo pipefail
@@ -170,6 +170,32 @@ cmd_restore() {
   echo "Restored. Start Kira again: scripts/linux/kira.sh start"
 }
 
+cmd_verify() {  # restore the newest backup into a scratch database and count the data
+  load_env; find_pg; pg_running || die "PostgreSQL is not running. Run: scripts/linux/kira.sh start"
+  local dump="${1:-}"; [ -n "$dump" ] || dump="$(ls -t "$RUNTIME"/backups/kira-*.dump 2>/dev/null | head -n 1 || true)"
+  [ -f "$dump" ] || die "No backup found. Run: scripts/linux/kira.sh backup"
+  local pw; pw="$(db_password)"; local common=(-h 127.0.0.1 -p "$PG_PORT" -U "$DB_USER")
+  PGPASSWORD="$pw" "$PGBIN/dropdb" "${common[@]}" --if-exists kira_verify >/dev/null
+  PGPASSWORD="$pw" "$PGBIN/createdb" "${common[@]}" kira_verify
+  PGPASSWORD="$pw" "$PGBIN/pg_restore" "${common[@]}" -d kira_verify --no-owner "$dump" >/dev/null 2>&1 || true
+  local tables tenants
+  tables="$(PGPASSWORD="$pw" "$PGBIN/psql" "${common[@]}" -d kira_verify -At -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'" || echo 0)"
+  tenants="$(PGPASSWORD="$pw" "$PGBIN/psql" "${common[@]}" -d kira_verify -At -c "SELECT count(*) FROM tenants" || echo 0)"
+  PGPASSWORD="$pw" "$PGBIN/dropdb" "${common[@]}" --if-exists kira_verify >/dev/null
+  [ "${tables:-0}" -ge 10 ] && [ "${tenants:-0}" -ge 1 ] || die "The backup restored but looks empty (tables: $tables, firewalls: $tenants)."
+  echo "Backup OK: $(basename "$dump") restores cleanly ($tables tables, $tenants firewall(s))."
+}
+
+cmd_backup_schedule() {  # daily backup through the user's crontab
+  command -v crontab >/dev/null || die "crontab is not installed (apt install cron)."
+  local at="${1:-}" tag="# kira-backup" current
+  current="$( (crontab -l 2>/dev/null || true) | grep -v "$tag" || true)"
+  if [ "$at" = remove ]; then printf '%s\n' "$current" | crontab -; echo "Daily backup removed."; return; fi
+  [[ "$at" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "Usage: scripts/linux/kira.sh backup-schedule HH:MM | remove"
+  printf '%s\n%s %s * * * %s backup >> %s 2>&1 %s\n' "$current" "${at#*:}" "${at%%:*}" "$ROOT/scripts/linux/kira.sh" "$LOGS/backup.log" "$tag" | sed '/^$/d' | crontab -
+  echo "A backup runs every day at $at (keeps the newest BACKUP_KEEP files). Run 'verify' now and then to prove one restores."
+}
+
 cmd_size() {
   load_env; find_pg; pg_running || die "PostgreSQL is not running. Run: scripts/linux/kira.sh start"
   for d in "$RUNTIME"/*/ "$ROOT/kira_reports/"; do [ -d "$d" ] && printf '%10s  %s\n' "$(du -sh "$d" | cut -f1)" "$(basename "$d")"; done
@@ -207,7 +233,7 @@ cmd_service() {
 [ "$(id -u)" -ne 0 ] || die "Do not run as root: PostgreSQL refuses to start as root. Use a normal user."
 case "${1:-status}" in
   build) cmd_build ;; init) cmd_init ;; start) cmd_start ;; stop) cmd_stop ;; status) cmd_status ;; logs) cmd_logs ;;
-  backup) cmd_backup ;; restore) shift; cmd_restore "${1:-}" ;; size) cmd_size ;; compact) cmd_compact ;; update) cmd_update ;;
+  backup) cmd_backup ;; verify) shift; cmd_verify "${1:-}" ;; backup-schedule) shift; cmd_backup_schedule "${1:-}" ;; restore) shift; cmd_restore "${1:-}" ;; size) cmd_size ;; compact) cmd_compact ;; update) cmd_update ;;
   service) shift; cmd_service "${1:-}" ;;
-  *) die "Usage: scripts/linux/kira.sh build|init|start|stop|status|logs|backup|restore FILE|size|compact|update|service install|remove" ;;
+  *) die "Usage: scripts/linux/kira.sh build|init|start|stop|status|logs|backup|verify|backup-schedule HH:MM|restore FILE|size|compact|update|service install|remove" ;;
 esac

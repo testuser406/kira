@@ -17,7 +17,7 @@
    .\scripts\windows\kira.ps1 service    run Kira at boot as SYSTEM (admin shell; -Remove to undo)
  Works in Windows PowerShell 5.1 and PowerShell 7. Settings come from kira.env in the repository root.
 #>
-param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback', 'import', 'size', 'compact')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '', [string]$Firewall = '')
+param([Parameter(Position = 0)][ValidateSet('build', 'init', 'start', 'stop', 'status', 'doctor', 'backup', 'restore', 'firewall', 'autostart', 'service', 'update', 'rollback', 'import', 'size', 'compact', 'verify', 'backup-schedule')][string]$Command = 'status', [switch]$Fix, [string]$File = '', [switch]$Check, [switch]$Force, [switch]$Remove, [string]$Package = '', [string]$Firewall = '', [string]$At = '')
 $ErrorActionPreference = 'Stop'
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -384,6 +384,38 @@ switch ($Command) {
         Get-ChildItem $dir -Filter 'kira-*.dump' | Sort-Object LastWriteTime -Descending | Select-Object -Skip $(if ($cfg['BACKUP_KEEP'] -match '^\d+$' -and [int]$cfg['BACKUP_KEEP'] -ge 1) { [int]$cfg['BACKUP_KEEP'] } else { 14 }) | Remove-Item -Force
         Write-Host ("Backup written: {0} ({1:N1} MB)" -f $out, ((Get-Item $out).Length / 1MB)) -ForegroundColor Green
         Write-Host 'Copy it to another disk or machine; a backup on the same disk does not survive disk failure.'
+    }
+    'verify' {
+        # Prove the newest backup can really be restored: restore it into a scratch database and count the data.
+        $cfg = Read-KiraEnv
+        $pgBin = Find-PgBin $cfg
+        if (-not (Test-PgRunning $pgBin)) { throw 'PostgreSQL is not running. Run: .\scripts\windows\kira.ps1 start' }
+        $dump = if ($File) { Get-Item $File } else { Get-ChildItem (Join-Path $Runtime 'backups') -Filter 'kira-*.dump' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
+        if (-not $dump) { throw 'No backup found. Run: .\scripts\windows\kira.ps1 backup' }
+        $port = if ($cfg['PG_PORT']) { $cfg['PG_PORT'] } else { '55432' }
+        $env:PGPASSWORD = Get-DbPassword $cfg
+        try {
+            $common = @('-h', '127.0.0.1', '-p', $port, '-U', $DbUser)
+            & (Join-Path $pgBin 'dropdb.exe') @common --if-exists kira_verify | Out-Null
+            & (Join-Path $pgBin 'createdb.exe') @common kira_verify
+            if ($LASTEXITCODE -ne 0) { throw 'cannot create the scratch database' }
+            & (Join-Path $pgBin 'pg_restore.exe') @common -d kira_verify --no-owner $dump.FullName 2>&1 | Out-Null
+            $tables = (& (Join-Path $pgBin 'psql.exe') @common -d kira_verify -At -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").Trim()
+            $tenants = (& (Join-Path $pgBin 'psql.exe') @common -d kira_verify -At -c 'SELECT count(*) FROM tenants').Trim()
+            if ([int]$tables -lt 10 -or [int]$tenants -lt 1) { throw "The backup restored but looks empty (tables: $tables, firewalls: $tenants)." }
+            Write-Host ("Backup OK: {0} restores cleanly ({1} tables, {2} firewall(s))." -f $dump.Name, $tables, $tenants) -ForegroundColor Green
+        } finally {
+            & (Join-Path $pgBin 'dropdb.exe') -h 127.0.0.1 -p $port -U $DbUser --if-exists kira_verify 2>&1 | Out-Null
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        }
+    }
+    'backup-schedule' {
+        if ($Remove) { schtasks /Delete /F /TN 'KiraBackup' | Out-Host; Write-Host 'Daily backup removed.'; return }
+        if ($At -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw 'Usage: .\scripts\windows\kira.ps1 backup-schedule -At 02:00   (remove with -Remove)' }
+        $action = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" backup"
+        schtasks /Create /F /SC DAILY /ST $At /RL LIMITED /TN 'KiraBackup' /TR $action | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'schtasks could not create the backup task.' }
+        Write-Host "A backup runs every day at $At (keeps the newest BACKUP_KEEP files). Run 'verify' now and then to prove one restores." -ForegroundColor Green
     }
     'restore' {
         if (-not $File -or -not (Test-Path $File)) { throw 'Usage: .\scripts\windows\kira.ps1 restore -File .runtime\backups\kira-YYYYMMDD-HHMMSS.dump' }

@@ -5,8 +5,10 @@ mod labeler;
 mod listener;
 mod metrics;
 mod pipeline;
+mod s3;
 mod sources;
 mod spill;
+mod tls;
 mod writer;
 
 use std::sync::atomic::Ordering;
@@ -219,6 +221,7 @@ async fn main() -> Result<()> {
         cfg.default_tz_offset_minutes,
         cfg.keep_extended_attributes,
     ));
+    let tcp_sources = sources.clone();
     let tcp_task = tokio::spawn(listener::run_tcp(
         tcp,
         sources,
@@ -227,7 +230,24 @@ async fn main() -> Result<()> {
         cfg.default_tz_offset_minutes,
         cfg.keep_extended_attributes,
         cfg.max_line,
+        None,
     ));
+    if let Some((addr, acceptor)) = tls::from_env().context("SYSLOG_TLS_ADDR setup failed")? {
+        let tls_listener = TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("cannot bind TLS syslog socket on {addr}"))?;
+        tracing::info!(%addr, "TLS syslog listening");
+        tokio::spawn(listener::run_tcp(
+            tls_listener,
+            tcp_sources,
+            tx.clone(),
+            metrics.clone(),
+            cfg.default_tz_offset_minutes,
+            cfg.keep_extended_attributes,
+            cfg.max_line,
+            Some(acceptor),
+        ));
+    }
     spill::init(
         std::env::var("SPILL_DIR").ok(),
         std::env::var("SPILL_MAX_MB")
@@ -307,6 +327,10 @@ async fn maintenance(
     partitions_ahead_hours: i64,
     interval_secs: u64,
 ) {
+    let s3 = s3::S3::from_env();
+    if s3.is_some() && std::env::var("ARCHIVE_DIR").is_err() {
+        tracing::warn!("S3_* is set but ARCHIVE_DIR is not: there is nothing to upload");
+    }
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -314,6 +338,18 @@ async fn maintenance(
         if let Err(err) = store.ensure_partitions(partitions_ahead_hours).await {
             tracing::error!(%err, "failed to create partitions");
         }
+        // Another collector on the same database may be doing the rest right now.
+        let _lock = match store.try_maintenance_lock().await {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                tracing::debug!("maintenance is running on another collector, skipping this round");
+                continue;
+            }
+            Err(err) => {
+                tracing::warn!(%err, "maintenance lock check failed");
+                continue;
+            }
+        };
         match store.global_retention_hours().await {
             Ok(retention_hours) => {
                 if let Err(err) = store.drop_old_partitions(retention_hours).await {
@@ -349,6 +385,15 @@ async fn maintenance(
         }
         if let Err(err) = store.drop_old_hourly().await {
             tracing::error!(%err, "failed to prune hourly activity");
+        }
+        if let (Some(s3), Ok(dir)) = (s3.as_ref(), std::env::var("ARCHIVE_DIR")) {
+            match s3::upload_pending(s3, std::path::Path::new(&dir)).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(files = n, "archive files copied to S3"),
+                Err(err) => {
+                    tracing::warn!(error = %format!("{err:#}"), "S3 upload failed, will retry")
+                }
+            }
         }
     }
 }

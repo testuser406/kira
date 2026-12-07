@@ -1989,6 +1989,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "rustls-pki-types"
 version = "1.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2142,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-api"
-version = "1.41.0"
+version = "1.42.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2179,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-core"
-version = "1.41.0"
+version = "1.42.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2189,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-ingest"
-version = "1.41.0"
+version = "1.42.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2198,6 +2207,11 @@ dependencies = [
  "flate2",
  "hickory-resolver",
  "ipnet",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
  "sfos-core",
@@ -2205,6 +2219,7 @@ dependencies = [
  "socket2 0.5.10",
  "tokio",
  "tokio-postgres",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -2212,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "sfos-store"
-version = "1.41.0"
+version = "1.42.0"
 dependencies = [
  "anyhow",
  "bytes",
