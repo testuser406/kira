@@ -35,8 +35,7 @@ fn header(s: &str) -> String {
 fn ext(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('=', "\\=")
-        .replace('\r', "\\n")
-        .replace('\n', "\\n")
+        .replace(['\r', '\n'], "\\n")
 }
 
 /// One syslog line carrying a CEF event.
