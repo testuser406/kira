@@ -253,6 +253,11 @@ def main():
     check("storage breakdown lists the large tables",
           st == 200 and sg.get("total_bytes", 0) > 0 and {"url_archive", "minute_rollups", "hourly_activity", "other"} <= set(names), f"{st} {names}")
     check("storage requires login", Client(a.api).call("GET", "/api/v1/system/storage")[0] == 401)
+    st, _ = admin.call("PUT", "/api/v1/settings", {"url_archive_days": 21, "url_archive_strip_query": True})
+    st2, gs = admin.call("GET", "/api/v1/settings")
+    check("URL archive settings save", st == 200 and st2 == 200 and gs.get("url_archive_days") == 21 and gs.get("url_archive_strip_query") is True, f"{st} {gs}")
+    check("URL archive days out of range rejected", admin.call("PUT", "/api/v1/settings", {"url_archive_days": 999})[0] == 400)
+    admin.call("PUT", "/api/v1/settings", {"url_archive_days": 30, "url_archive_strip_query": False})
 
     # ---- alert rules: new conditions, notification settings, test delivery
     rid = None

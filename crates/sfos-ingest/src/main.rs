@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
             cfg.db_pool_size,
         )?;
         store.set_url_archive_days(cfg.url_archive_days);
+        store.set_url_strip_query(cfg.url_strip_query);
         store.set_archive_dir(cfg.archive_dir.as_ref().map(std::path::PathBuf::from));
         store.migrate().await.context("database migration failed")?;
         let default_tenant = store
@@ -336,6 +337,9 @@ async fn maintenance(
         }
         if let Err(err) = store.drop_old_web_extracts().await {
             tracing::error!(%err, "failed to prune searches/videos");
+        }
+        if let Err(err) = store.refresh_url_settings().await {
+            tracing::error!(%err, "failed to read URL archive settings");
         }
         if let Err(err) = store.drop_old_url_archive().await {
             tracing::error!(%err, "failed to prune the URL archive");

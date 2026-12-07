@@ -67,15 +67,33 @@ function PrivacySetting() {
 interface StorageItem { table: string; label: string; bytes: number; index_bytes: number | null; oldest: string | null; kept: string; projected_bytes: number | null; change: string }
 
 function StorageCard() {
-  const [data, setData] = useState<{ total_bytes: number; items: StorageItem[] } | null>(null);
+  interface Storage { total_bytes: number; items: StorageItem[]; days_to_full: number | null; growth_bytes_per_day: number; settings: { url_archive_days: number; url_archive_strip_query: boolean } }
+  const [data, setData] = useState<Storage | null>(null);
+  const [days, setDays] = useState("30");
+  const [strip, setStrip] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
-    fetch("/api/v1/system/storage", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then(setData).catch(() => setData(null));
+    fetch("/api/v1/system/storage", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((b: Storage | null) => {
+      setData(b);
+      if (b) { setDays(String(b.settings.url_archive_days)); setStrip(b.settings.url_archive_strip_query); }
+    }).catch(() => setData(null));
   }, []);
+  const save = async () => {
+    const n = Number(days);
+    if (!Number.isInteger(n) || n < 0 || n > 365) { setMsg("Days must be 0 to 365"); return; }
+    const r = await fetch("/api/v1/settings", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ url_archive_days: n, url_archive_strip_query: strip }) });
+    setMsg(r.ok ? "Saved. The collector applies it within a few minutes; older URLs are deleted then." : r.status === 403 ? "Administrator role required" : `HTTP ${r.status}`);
+  };
   if (!data) return null;
   return (
     <Card>
       <CardHeader title={`Database storage: ${fmtBytes(data.total_bytes)}`} hint="Estimate when full assumes traffic stays as it has been; it appears after one day of data. Deleting data lets the database reuse the space; kira.ps1 compact returns it to the disk." />
       <div className="overflow-x-auto px-5 pb-4 pt-2">
+        {data.days_to_full !== null ? (
+          <p className={`mb-2 rounded border px-3 py-2 text-[12.5px] ${data.days_to_full < 14 ? "border-amber-400/30 bg-amber-400/10 text-amber-200" : "border-white/10 text-slate-300"}`}>
+            At the current growth ({fmtBytes(data.growth_bytes_per_day)} per day) the disk would fill in about {data.days_to_full} days{data.days_to_full < 14 ? ". Lower the days kept below, or add disk space." : "."}
+          </p>
+        ) : null}
         <table className="w-full text-left text-[12.5px]">
           <thead className="text-[11px] uppercase text-slate-500">
             <tr><th className="py-1 pr-3">Data</th><th className="pr-3 text-right">Size now</th><th className="pr-3 text-right">of which indexes</th><th className="pr-3">Oldest</th><th className="pr-3">Kept</th><th className="pr-3 text-right">Estimate when full</th><th>Change it</th></tr>
@@ -94,6 +112,14 @@ function StorageCard() {
             ))}
           </tbody>
         </table>
+        <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3 text-xs text-slate-300">
+          <label className="flex items-center gap-2">Keep URL archive for
+            <input value={days} onChange={(e) => setDays(e.target.value)} aria-label="URL archive days" className="w-16 rounded border border-white/10 bg-black/30 px-2 py-1" /> days (0 = off)
+          </label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={strip} onChange={(e) => setStrip(e.target.checked)} /> Drop everything after ? in URLs (smaller)</label>
+          <button type="button" onClick={() => void save()} className="rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 hover:bg-white/[0.1]">Save</button>
+          {msg ? <span className="text-slate-400">{msg}</span> : null}
+        </div>
       </div>
     </Card>
   );

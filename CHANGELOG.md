@@ -6,6 +6,21 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.39.0]
+
+### Added
+- **Linux support**: `scripts/linux/kira.sh` (build, init, start, stop, status, logs, backup, restore, size, compact,
+  update, systemd service) runs the same stack with its own PostgreSQL cluster; see `docs/linux.md`. A new CI job
+  installs and runs it end to end on Ubuntu.
+- System page: change how many days the URL archive is kept (0 = off) and drop query strings (`?...`) from archived
+  URLs; saved settings win over `kira.env` (`URL_ARCHIVE_STRIP_QUERY` is the matching variable).
+- System page: estimate of days until the disk is full at the current growth.
+- `BACKUP_KEEP` sets how many backups are kept (default 14), on Windows and Linux.
+
+### Changed
+- Autovacuum runs sooner on the large, busy tables (migration 0050), so deleted rows are reused and the data folder
+  stops growing from dead space.
+
 ## [1.38.0]
 
 ### Added

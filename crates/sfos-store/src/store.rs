@@ -191,6 +191,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0049_drop_unused_rollup_index",
         include_str!("../migrations/0049_drop_unused_rollup_index.sql"),
     ),
+    (
+        "0050_autovacuum_tuning",
+        include_str!("../migrations/0050_autovacuum_tuning.sql"),
+    ),
 ];
 
 /// Days of `event_rollups` kept. It backs only the `/api/v1/overview` and `/api/v1/top` API; the dashboard
@@ -308,6 +312,7 @@ pub struct Store {
     pub(crate) pool: Pool,
     /// Days of URLs to archive (0 = off); set by the collector.
     url_archive_days: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    url_strip_query: std::sync::Arc<std::sync::atomic::AtomicBool>,
     archive_dir: std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
 }
 
@@ -342,6 +347,35 @@ impl Store {
         if let Ok(mut d) = self.archive_dir.lock() {
             *d = dir;
         }
+    }
+
+    pub fn set_url_strip_query(&self, strip: bool) {
+        self.url_strip_query
+            .store(strip, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Apply the URL archive settings saved from the dashboard (they win over `kira.env`).
+    pub async fn refresh_url_settings(&self) -> Result<()> {
+        let client = self.pool.get().await?;
+        let rows = client
+            .query(
+                "SELECT key, value FROM app_settings
+                 WHERE key IN ('url_archive_days', 'url_archive_strip_query')",
+                &[],
+            )
+            .await?;
+        for row in rows {
+            let (key, value): (String, String) = (row.get(0), row.get(1));
+            match key.as_str() {
+                "url_archive_days" => {
+                    if let Ok(d) = value.parse::<i64>() {
+                        self.set_url_archive_days(d.clamp(0, 365));
+                    }
+                }
+                _ => self.set_url_strip_query(value == "true"),
+            }
+        }
+        Ok(())
     }
 
     pub fn set_url_archive_days(&self, days: i64) {
@@ -386,6 +420,7 @@ impl Store {
         Ok(Self {
             pool,
             url_archive_days: Default::default(),
+            url_strip_query: Default::default(),
             archive_dir: Default::default(),
         })
     }
@@ -684,6 +719,8 @@ impl Store {
             self.url_archive_days
                 .load(std::sync::atomic::Ordering::Relaxed)
                 > 0,
+            self.url_strip_query
+                .load(std::sync::atomic::Ordering::Relaxed),
         )
         .await
         {
@@ -787,6 +824,7 @@ impl Store {
         tenant_id: Uuid,
         events: &[Event],
         archive: bool,
+        strip_query: bool,
     ) -> Result<()> {
         use sfos_core::model::Action;
         let mut ar: [Vec<String>; 6] = Default::default();
@@ -826,7 +864,12 @@ impl Store {
                 ar[0].push(user.clone());
                 ar[1].push(e.src_ip.clone().unwrap_or_default());
                 ar[2].push(e.domain.clone().unwrap_or_default());
-                ar[3].push(url.chars().take(500).collect());
+                let shown = if strip_query {
+                    url.split(['?', '#']).next().unwrap_or(url)
+                } else {
+                    url
+                };
+                ar[3].push(shown.chars().take(500).collect());
                 ar[4].push(e.category.clone().unwrap_or_default());
                 ar[5].push(if blocked { "blocked" } else { "allowed" }.to_string());
             }
@@ -1467,7 +1510,7 @@ impl Store {
             sink.send(bytes::Bytes::from(buf)).await?;
             sink.as_mut().finish().await?;
             tx.execute(rollup.as_str(), &[]).await?;
-            Self::insert_web_extracts(&mut tx, tenant_id, &events, false).await?;
+            Self::insert_web_extracts(&mut tx, tenant_id, &events, false, false).await?;
             stats.imported += events.len() as u64;
         }
         stats.hours = hours.len() as u64;

@@ -10,6 +10,7 @@ Check what uses space on the **System** page (Database storage) or with `.\scrip
 | URL archive | 30 days | `URL_ARCHIVE_DAYS` (0 turns it off) |
 | Searches, videos, AI use | 90 days | fixed |
 | Report files and run history | 90 days | fixed |
+| Backups kept | 14 | `BACKUP_KEEP` in kira.env |
 | API summary table (`/api/v1/overview`, `/api/v1/top`) | 35 days | fixed |
 
 A new install keeps growing until the history limit is reached. Deleting rows lets PostgreSQL reuse the space but does

@@ -82,11 +82,7 @@ pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
             .await?
             .get::<_, i32>(0),
     );
-    let url_days: i64 = std::env::var("URL_ARCHIVE_DAYS")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(30)
-        .clamp(0, 365);
+    let (url_days, url_strip) = crate::settings::url_archive_settings(&state).await;
     let api_days = history.min(i64::from(sfos_store::store::API_ROLLUP_DAYS));
     // Oldest row, read through each table's (tenant_id, time) primary key rather than scanning it.
     let per_tenant = |table: &str, column: &str| {
@@ -126,7 +122,7 @@ pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
             Some("SELECT min(ts) FROM url_archive".to_string()),
             Some(url_days),
             "",
-            "URL_ARCHIVE_DAYS in kira.env (0 turns it off)",
+            "Storage settings below (0 turns it off)",
         ),
         (
             "event_rollups",
@@ -139,6 +135,7 @@ pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
     ];
     let mut items = Vec::new();
     let mut listed = 0i64;
+    let mut growth_per_day = 0f64;
     for (table, label, oldest_sql, keep_days, kept, change) in parts {
         // `events` is partitioned: its size is the sum of its partitions.
         let size_sql = if table == "events" {
@@ -156,14 +153,14 @@ pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
             Some(sql) => client.query_one(&sql, &[]).await?.get(0),
             None => None,
         };
-        let projected = match (oldest, keep_days) {
-            (Some(o), Some(keep)) => projected_bytes(
-                bytes,
-                (Utc::now() - o).num_seconds() as f64 / 86_400.0,
-                keep,
-            ),
+        let age_days = oldest.map(|o| (Utc::now() - o).num_seconds() as f64 / 86_400.0);
+        let projected = match (age_days, keep_days) {
+            (Some(age), Some(keep)) => projected_bytes(bytes, age, keep),
             _ => None,
         };
+        if let (Some(age), Some(_)) = (age_days, projected) {
+            growth_per_day += bytes as f64 / age;
+        }
         let kept = match keep_days {
             Some(0) => "Off".to_string(),
             Some(d) if kept.is_empty() => format!("{d} days"),
@@ -181,9 +178,16 @@ pub async fn storage(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
         "change": "",
     }));
     let disk = disk_usage();
-    Ok(Json(
-        json!({ "total_bytes": total, "disk": disk, "items": items }),
-    ))
+    // Days until the disk is full if the tables that are still filling keep growing as they have so far.
+    let days_to_full = disk
+        .as_ref()
+        .filter(|_| growth_per_day > 0.0)
+        .map(|d| (d.free_bytes as f64 / growth_per_day).floor() as i64);
+    Ok(Json(json!({
+        "total_bytes": total, "disk": disk, "items": items,
+        "growth_bytes_per_day": growth_per_day as i64, "days_to_full": days_to_full,
+        "settings": { "url_archive_days": url_days, "url_archive_strip_query": url_strip },
+    })))
 }
 
 pub async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

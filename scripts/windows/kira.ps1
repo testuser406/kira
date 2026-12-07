@@ -381,7 +381,7 @@ switch ($Command) {
         $code = $LASTEXITCODE
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         if ($code -ne 0) { Remove-Item $out -ErrorAction SilentlyContinue; throw 'pg_dump failed' }
-        Get-ChildItem $dir -Filter 'kira-*.dump' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 14 | Remove-Item -Force
+        Get-ChildItem $dir -Filter 'kira-*.dump' | Sort-Object LastWriteTime -Descending | Select-Object -Skip $(if ($cfg['BACKUP_KEEP'] -match '^\d+$' -and [int]$cfg['BACKUP_KEEP'] -ge 1) { [int]$cfg['BACKUP_KEEP'] } else { 14 }) | Remove-Item -Force
         Write-Host ("Backup written: {0} ({1:N1} MB)" -f $out, ((Get-Item $out).Length / 1MB)) -ForegroundColor Green
         Write-Host 'Copy it to another disk or machine; a backup on the same disk does not survive disk failure.'
     }

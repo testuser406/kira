@@ -69,16 +69,66 @@ pub fn mask_ranked(items: &mut [Value]) {
     }
 }
 
+/// URL archive days and "drop query strings": the saved setting, else `kira.env`, else the default.
+pub async fn url_archive_settings(state: &AppState) -> (i64, bool) {
+    let saved = async {
+        let client = state.store.pool().get().await.ok()?;
+        let rows = client
+            .query(
+                "SELECT key, value FROM app_settings
+                 WHERE key IN ('url_archive_days', 'url_archive_strip_query')",
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(
+            rows.iter()
+                .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+                .collect::<Vec<_>>(),
+        )
+    }
+    .await
+    .unwrap_or_default();
+    let get = |k: &str| {
+        saved
+            .iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.clone())
+    };
+    let days = get("url_archive_days")
+        .or_else(|| std::env::var("URL_ARCHIVE_DAYS").ok())
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(30)
+        .clamp(0, 365);
+    let strip = get("url_archive_strip_query")
+        .or_else(|| std::env::var("URL_ARCHIVE_STRIP_QUERY").ok())
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false);
+    (days, strip)
+}
+
 pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(
-        json!({ "mask_users": get_bool(&state, "mask_users").await }),
-    ))
+    let (days, strip) = url_archive_settings(&state).await;
+    Ok(Json(json!({
+        "mask_users": get_bool(&state, "mask_users").await,
+        "url_archive_days": days,
+        "url_archive_strip_query": strip,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
     pub mask_users: Option<bool>,
     pub dashboard_refresh_minutes: Option<i64>,
+    /// Days of URL archive kept (0 turns it off); applied by the collector within a few minutes.
+    pub url_archive_days: Option<i64>,
+    /// Drop everything after `?` or `#` before archiving (smaller, fewer duplicates).
+    pub url_archive_strip_query: Option<bool>,
     /// "HH:MM" (server time) to refresh once a day; empty to go back to every N minutes.
     pub dashboard_refresh_at: Option<String>,
 }
@@ -89,6 +139,15 @@ pub async fn put_settings(
 ) -> Result<Json<Value>, ApiError> {
     // Non-GET requests already require the administrator role (auth middleware).
     let mut values: Vec<(&str, String)> = Vec::new();
+    if let Some(d) = b.url_archive_days {
+        if !(0..=365).contains(&d) {
+            return Err(ApiError::bad_request("URL archive days must be 0 to 365"));
+        }
+        values.push(("url_archive_days", d.to_string()));
+    }
+    if let Some(s) = b.url_archive_strip_query {
+        values.push(("url_archive_strip_query", s.to_string()));
+    }
     if let Some(m) = b.dashboard_refresh_minutes {
         if !(1..=1440).contains(&m) {
             return Err(ApiError::bad_request("refresh minutes must be 1 to 1440"));

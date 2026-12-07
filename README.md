@@ -127,7 +127,8 @@ automatically on start. **Start fresh:** `kira.ps1 stop`, delete the `.runtime\p
 `Get-Process postgres, sfos-api, sfos-ingest | Stop-Process -Force`. Raw events are only kept for hours anyway, so
 starting with a new database is usually simplest.
 
-Linux/macOS: `scripts/dev.sh start` builds and runs the same stack with a bundled PostgreSQL.
+Linux: `scripts/linux/kira.sh` (build, init, start, stop, backup, size, compact, systemd service), see `docs/linux.md`.
+macOS/developers: `scripts/dev.sh start` builds and runs the same stack with a bundled PostgreSQL.
 
 ---
 

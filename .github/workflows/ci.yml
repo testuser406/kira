@@ -105,6 +105,42 @@ jobs:
         if: failure()
         run: tail -n 100 ingest.log api.log
 
+  linux-native:
+    name: Linux native install (kira.sh end to end)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build, init, start
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql >/dev/null
+          sudo systemctl stop postgresql || true
+          printf 'ADMIN_USERNAME=admin\nADMIN_PASSWORD=ci-admin-password-123\nAPI_ADDR=127.0.0.1:8080\nSYSLOG_UDP_ADDR=127.0.0.1:5514\nSYSLOG_TCP_ADDR=127.0.0.1:5514\nHEALTH_ADDR=127.0.0.1:8081\nDROP_NOISE=conn_start,ip_spoof_broadcast\n' > kira.env
+          scripts/linux/kira.sh build
+          scripts/linux/kira.sh init
+          scripts/linux/kira.sh start
+      - name: Replay logs and run checks against it
+        run: |
+          python3 scripts/replay-real-log.py fw1_samples.log --port 5514 --collector http://127.0.0.1:8081 --rebase
+          python3 scripts/e2e-check.py --api http://127.0.0.1:8080 --collector http://127.0.0.1:8081 --syslog 127.0.0.1:5514 --user admin --password ci-admin-password-123 --drop-noise conn_start,ip_spoof_broadcast
+      - name: Status, backup, size, compact, restart
+        run: |
+          scripts/linux/kira.sh status
+          scripts/linux/kira.sh backup
+          scripts/linux/kira.sh size
+          scripts/linux/kira.sh compact
+          scripts/linux/kira.sh start
+          scripts/linux/kira.sh stop
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 60 .runtime/logs/*.log
+
   windows:
     name: Windows native install (kira.ps1 end to end)
     runs-on: windows-latest
