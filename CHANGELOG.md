@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.43.0]
+
+### Added
+- SIEM forward: alerts and audit-log entries as CEF over syslog (`SIEM_SYSLOG_TARGET`, UDP or TCP), see `docs/siem.md`.
+
+### Not built (decided)
+- Parquet export, M365 mail by external domain and e-mail/chat content checks are dropped from the roadmap for now;
+  reasons are in `docs/v2-parity-gate.md`. The MSI installer and Google Chat/Meet wait for a signing certificate and
+  a Google test tenant.
+
 ## [1.42.0]
 
 ### Added

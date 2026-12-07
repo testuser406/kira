@@ -307,5 +307,12 @@ impl Store {
         if let Err(err) = res {
             tracing::warn!(%err, "failed to write audit log");
         }
+        if let Some(hook) = AUDIT_HOOK.get() {
+            hook(username, action, detail, ip);
+        }
     }
 }
+
+/// Called after every audit entry (the API uses it to forward entries to a SIEM).
+pub type AuditHook = Box<dyn Fn(Option<&str>, &str, &str, Option<&str>) + Send + Sync>;
+pub static AUDIT_HOOK: std::sync::OnceLock<AuditHook> = std::sync::OnceLock::new();

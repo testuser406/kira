@@ -85,16 +85,13 @@ pub fn ensure_self_signed(dir: &Path, extra: &[String]) -> Result<(PathBuf, Path
 
 pub fn acceptor(cert: &Path, key: &Path) -> Result<TlsAcceptor> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let certs = rustls_pemfile::certs(&mut std::io::BufReader::new(
-        std::fs::File::open(cert).with_context(|| format!("cannot open {}", cert.display()))?,
-    ))
-    .collect::<Result<Vec<_>, _>>()
-    .context("certificate file is not valid PEM")?;
-    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(
-        std::fs::File::open(key).with_context(|| format!("cannot open {}", key.display()))?,
-    ))
-    .context("key file is not valid PEM")?
-    .context("no private key found in the key file")?;
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    let certs = CertificateDer::pem_file_iter(cert)
+        .with_context(|| format!("cannot open {}", cert.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .context("certificate file is not valid PEM")?;
+    let key = PrivateKeyDer::from_pem_file(key)
+        .context("key file is not valid PEM or has no private key")?;
     let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)
@@ -135,10 +132,9 @@ mod tests {
             Some(acceptor),
         ));
 
+        use rustls::pki_types::pem::PemObject;
         let mut roots = rustls::RootCertStore::empty();
-        for c in rustls_pemfile::certs(&mut std::io::BufReader::new(
-            std::fs::File::open(&cert).unwrap(),
-        )) {
+        for c in rustls::pki_types::CertificateDer::pem_file_iter(&cert).unwrap() {
             roots.add(c.unwrap()).unwrap();
         }
         let client = rustls::ClientConfig::builder()

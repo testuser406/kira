@@ -23,6 +23,7 @@ mod safeguard;
 mod security;
 mod settings;
 mod share;
+mod siem;
 mod summary;
 mod system;
 mod tls;
@@ -166,6 +167,21 @@ async fn main() -> Result<()> {
     let smtp_password = std::env::var("SMTP_PASSWORD").ok();
     let smtp_from = std::env::var("SMTP_FROM").ok();
 
+    if siem::Siem::from_env().is_some() {
+        tracing::info!("forwarding alerts and audit entries to the SIEM");
+        let _ = sfos_store::auth::AUDIT_HOOK.set(Box::new(|user, action, detail, ip| {
+            siem::forward(
+                "audit",
+                action.to_string(),
+                3,
+                vec![
+                    ("suser", user.unwrap_or("").to_string()),
+                    ("src", ip.unwrap_or("").to_string()),
+                    ("msg", detail.to_string()),
+                ],
+            );
+        }));
+    }
     let state = AppState {
         store,
         default_slug: Some(tenant_slug),

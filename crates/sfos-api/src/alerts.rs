@@ -318,6 +318,17 @@ async fn deliver(
 ) -> Vec<String> {
     let (email_to, format) = notify_settings(state, rule.id).await;
     let mut results = Vec::new();
+    crate::siem::forward(
+        "alert",
+        rule.name.clone(),
+        crate::siem::severity_number(&rule.severity),
+        vec![
+            ("msg", message.to_string()),
+            ("cs1Label", "rule".into()),
+            ("cs1", rule.name.clone()),
+            ("rt", at.timestamp_millis().to_string()),
+        ],
+    );
     if let Some(url) = rule.webhook_url.as_deref().filter(|u| !u.is_empty()) {
         let outcome = post_webhook(url, &format, &rule.name, &rule.severity, message, at).await;
         results.push(match &outcome {
