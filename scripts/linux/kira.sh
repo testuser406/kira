@@ -212,7 +212,11 @@ cmd_compact() {
 }
 
 cmd_update() {  # source install: pull, rebuild, restart if it was running
-  cd "$ROOT"; git pull --ff-only; local was=0; pid_alive api && was=1
+  cd "$ROOT"; local was=0; pid_alive api && was=1
+  # Back up first; a failed backup stops the update. (Skipped when PostgreSQL is not running.)
+  load_env; find_pg
+  if pg_running; then echo "== backup before update"; cmd_backup || die "Backup failed; update cancelled."; else echo "PostgreSQL is not running, skipping the backup."; fi
+  git pull --ff-only
   cmd_build; if [ "$was" = 1 ]; then cmd_stop; cmd_start; else echo "Built. Start with: scripts/linux/kira.sh start"; fi
 }
 

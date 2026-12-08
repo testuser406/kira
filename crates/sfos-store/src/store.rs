@@ -195,6 +195,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0050_autovacuum_tuning",
         include_str!("../migrations/0050_autovacuum_tuning.sql"),
     ),
+    (
+        "0051_collector_down_alert",
+        include_str!("../migrations/0051_collector_down_alert.sql"),
+    ),
 ];
 
 /// Days of `event_rollups` kept. It backs only the `/api/v1/overview` and `/api/v1/top` API; the dashboard
@@ -267,6 +271,13 @@ pub struct ReportTemplate {
     pub default_filters: serde_json::Value,
     pub created_at: chrono::DateTime<Utc>,
 }
+
+/// (name, condition, threshold, severity, description) of the rules every tenant gets by default.
+const HEALTH_RULES: [(&str, &str, &str, &str, &str); 3] = [
+    ("Kira: disk space low", "disk_low", "10", "critical", "Free space on Kira's disk fell below 10%. PostgreSQL stops accepting writes when the disk is full."),
+    ("Kira: no logs received", "no_logs", "15", "critical", "No firewall logs arrived for 15 minutes. Check the firewall's syslog target and the collector."),
+    ("Kira: collector not running", "collector_down", "1", "critical", "The log collector did not answer its metrics endpoint. Logs are being lost until it is started."),
+];
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AlertRule {
@@ -671,7 +682,25 @@ impl Store {
             .execute("SELECT seed_default_productivity($1)", &[&tenant.id])
             .await
             .context("seeding default productivity guidelines")?;
+        self.ensure_health_alert_rules(tenant.id).await?;
         Ok(tenant)
+    }
+
+    /// Kira's own health alerts (disk, logs stopped, collector down). Added once per tenant when missing;
+    /// an admin who deletes or edits one keeps that choice only while a rule of the same type exists.
+    pub async fn ensure_health_alert_rules(&self, tenant_id: Uuid) -> Result<()> {
+        let client = self.pool.get().await?;
+        for (name, cond, threshold, severity, desc) in HEALTH_RULES {
+            client
+                .execute(
+                    "INSERT INTO alert_rules (tenant_id, name, description, condition_type, threshold, severity, cooldown_minutes, enabled)
+                     SELECT $1, $2, $3, $4, $5, $6, 60, true
+                     WHERE NOT EXISTS (SELECT 1 FROM alert_rules WHERE tenant_id = $1 AND condition_type = $4)",
+                    &[&tenant_id, &name, &desc, &cond, &threshold, &severity],
+                )
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn copy_events(&self, tenant_id: Uuid, events: &[Event]) -> Result<u64> {

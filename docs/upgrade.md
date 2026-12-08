@@ -14,3 +14,5 @@ Database migrations (0044-0047) run by themselves at start.
 | 1.33 | History per firewall is optional; without it the limit stays 400 days. |
 
 There is no 1.31.0 download: its release run was cancelled by the next push. Its changes are in 1.32.0.
+
+See also `runbook.md` (restore and upgrade drills, `UPDATE_CHANNEL=stable`) and `sizing.md`. Linux `kira.sh update` now takes a backup before pulling and stops if the backup fails.

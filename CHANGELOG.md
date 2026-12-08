@@ -6,6 +6,20 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.44.0]
+
+### Added
+- Kira health alerts: every tenant now gets three default rules ("Kira: disk space low" < 10% free, "no logs received"
+  for 15 minutes, "collector not running"). New alert condition `collector_down` probes the collector's metrics endpoint.
+  Rules are only added when no rule of that type exists. If the API runs on a different host from the collector, set
+  `INGEST_METRICS_URL` or disable the `collector_down` rule.
+- `docs/sizing.md` (retention layers, sizing table, how to size from your own 7-day numbers) and `docs/runbook.md`
+  (daily checks, incident table, restore and upgrade drills).
+- Windows `update`: `UPDATE_CHANNEL=stable` offers only releases at least `UPDATE_SOAK_DAYS` (default 7) days old.
+
+### Changed
+- Linux `kira.sh update` backs up the database first and stops if the backup fails (Windows already did).
+
 ## [1.43.1]
 
 ### Security

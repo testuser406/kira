@@ -275,6 +275,9 @@ def main():
     st, rb = admin.call("POST", "/api/v1/alerts/rules", {"name": "e2e no logs", "condition_type": "no_logs", "threshold": "100000", "severity": "low"})
     rid = ((rb or {}).get("rule") or {}).get("id") if st == 200 else None
     check("alert rule with new condition is accepted", st == 200 and rid, f"{st} {str(rb)[:100]}")
+    st, rl = admin.call("GET", "/api/v1/alerts/rules")
+    kinds = {r.get("condition_type") for r in (rl if isinstance(rl, list) else rl.get("rules", []))}
+    check("Kira health alert rules are seeded", {"disk_low", "no_logs", "collector_down"} <= kinds, f"{st} {sorted(k for k in kinds if k)}")
     check("unknown alert condition rejected", admin.call("POST", "/api/v1/alerts/rules", {"name": "bad", "condition_type": "nope", "threshold": "1"})[0] == 400)
     if rid:
         check("alert notify settings saved", admin.call("PUT", f"/api/v1/alerts/rules/{rid}/notify", {"email_to": "a@example.com", "webhook_format": "text"})[0] == 200)

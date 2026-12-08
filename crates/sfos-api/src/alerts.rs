@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::api::{send_email, ApiError, AppState};
 
-pub const CONDITIONS: [&str; 15] = [
+pub const CONDITIONS: [&str; 16] = [
     "threat",
     "blocked_category",
     "large_transfer",
@@ -26,6 +26,7 @@ pub const CONDITIONS: [&str; 15] = [
     "safeguarding",
     "collab_spike",
     "unproductive",
+    "collector_down",
 ];
 
 /// Users whose sent e-mail + chat on the newest report day exceeds `factor` times their average of the
@@ -196,6 +197,10 @@ pub async fn check(
             crate::security::alert_message(client, tenant, kinds, num(&rule.threshold, 1), now)
                 .await?
         }
+        // Live probe of the collector's metrics endpoint (the same one the System page uses).
+        "collector_down" => crate::system::ingest_metrics().await.is_none().then(|| {
+            "The log collector is not answering (stopped or crashed). Firewall logs are being lost until it runs again.".to_string()
+        }),
         "no_logs" => {
             let mins = num(&rule.threshold, 15).max(1);
             let last: Option<DateTime<Utc>> = client

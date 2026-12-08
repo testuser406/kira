@@ -510,8 +510,20 @@ switch ($Command) {
         } else {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $hdr = @{ 'User-Agent' = 'kira-updater'; 'Accept' = 'application/vnd.github+json' }
-            try { $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases/latest' -Headers $hdr -TimeoutSec 30 }
-            catch { throw "Could not reach GitHub to look for updates: $($_.Exception.Message)" }
+            # UPDATE_CHANNEL=stable only offers releases that are at least UPDATE_SOAK_DAYS (default 7) old.
+            $chan = [string](Read-KiraEnv)['UPDATE_CHANNEL']; $soak = 7
+            if ([int]::TryParse([string](Read-KiraEnv)['UPDATE_SOAK_DAYS'], [ref]$soak) -eq $false) { $soak = 7 }
+            try {
+                if ($chan -eq 'stable') {
+                    $all = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases?per_page=30' -Headers $hdr -TimeoutSec 30
+                    $rel = $all | Where-Object { -not $_.draft -and -not $_.prerelease -and ([datetime]$_.published_at) -lt (Get-Date).AddDays(-$soak) } | Select-Object -First 1
+                    if (-not $rel) { throw "No release is older than $soak days yet." }
+                    Write-Host "Channel: stable (releases at least $soak days old)"
+                } else {
+                    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/testuser406/kira/releases/latest' -Headers $hdr -TimeoutSec 30
+                }
+            }
+            catch { throw "Could not find an update on GitHub: $($_.Exception.Message)" }
             $latest = ($rel.tag_name -replace '^v', '')
             Write-Host "Installed: $cur   Latest: $latest"
             if ([version]$latest -le [version]$cur) { Write-Host 'Kira is up to date.' -ForegroundColor Green; break }

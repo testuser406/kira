@@ -11,7 +11,7 @@ fn hint(severity: &str, title: &str, detail: &str, cli: &[&str], gui: &[&str]) -
     json!({ "severity": severity, "title": title, "detail": detail, "cli": cli, "gui": gui })
 }
 
-async fn ingest_metrics() -> Option<Value> {
+pub async fn ingest_metrics() -> Option<Value> {
     let url = std::env::var("INGEST_METRICS_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:8081/metrics".into());
     let client = reqwest::Client::builder()
