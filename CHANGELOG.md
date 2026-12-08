@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.45.0]
+
+### Added
+- `daily_activity` (migration 0052): a per-day roll-up of `hourly_activity`. Reports longer than 3 days read whole UTC days
+  from it and only the partial first/last day from the hourly table (`sfos_activity()`), so a month-long report scans
+  roughly 24x fewer rows (synthetic benchmark: 363 ms to 85 ms on 1.7M hourly rows; real data has many more rows).
+- The collector rolls the last 3 days every maintenance pass and back-fills older days 7 per pass, newest first. Reports
+  use a day from the daily table only after the back-fill reached it, so results are the same before, during and after.
+  Daily rows follow each firewall's history limit.
+
 ## [1.44.0]
 
 ### Added

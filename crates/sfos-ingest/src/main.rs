@@ -371,6 +371,14 @@ async fn maintenance(
         if let Err(err) = store.roll_hourly(48).await {
             tracing::error!(%err, "failed to roll up hourly activity");
         }
+        match store.roll_daily(7).await {
+            Ok(n) if n > 0 => tracing::debug!(rows = n, "rolled daily activity"),
+            Ok(_) => {}
+            Err(err) => tracing::error!(%err, "failed to roll up daily activity"),
+        }
+        if let Err(err) = store.drop_old_daily_activity().await {
+            tracing::error!(%err, "failed to prune daily activity");
+        }
         if let Err(err) = store.drop_old_web_extracts().await {
             tracing::error!(%err, "failed to prune searches/videos");
         }

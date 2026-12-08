@@ -199,6 +199,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0051_collector_down_alert",
         include_str!("../migrations/0051_collector_down_alert.sql"),
     ),
+    (
+        "0052_daily_activity",
+        include_str!("../migrations/0052_daily_activity.sql"),
+    ),
 ];
 
 /// Days of `event_rollups` kept. It backs only the `/api/v1/overview` and `/api/v1/top` API; the dashboard
@@ -1203,6 +1207,53 @@ impl Store {
                 &[],
             )
             .await?)
+    }
+
+    /// Keep `daily_activity` current: re-roll the last 3 finished UTC days (late data), then back-fill older days
+    /// (newest first, `chunk_days` per call) until the oldest hourly day is covered. Reports use a day from
+    /// `daily_activity` only once it is covered, so the back-fill can run over many maintenance passes.
+    pub async fn roll_daily(&self, chunk_days: i64) -> Result<i64> {
+        let client = self.pool.get().await?;
+        let mut rolled: i64 = client
+            .query_one(
+                "SELECT sfos_roll_days(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '3 days', now())",
+                &[],
+            )
+            .await?
+            .get(0);
+        let row = client
+            .query_one(
+                "SELECT (SELECT min(day) FROM daily_activity), (SELECT min(hour) FROM hourly_activity)",
+                &[],
+            )
+            .await?;
+        let (min_day, min_hour): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) =
+            (row.get(0), row.get(1));
+        if let (Some(md), Some(mh)) = (min_day, min_hour) {
+            // The oldest hourly day may be partial (retention cut it): it is only rolled once it is complete.
+            if md > mh + chrono::Duration::days(1) {
+                let from = (md - chrono::Duration::days(chunk_days.max(1))).max(mh);
+                rolled += client
+                    .query_one("SELECT sfos_roll_days($1, $2)", &[&from, &md])
+                    .await?
+                    .get::<_, i64>(0);
+            }
+        }
+        Ok(rolled)
+    }
+
+    pub async fn drop_old_daily_activity(&self) -> Result<u64> {
+        let client = self.pool.get().await?;
+        let mut deleted = 0;
+        for (tenant, keep) in self.history_limits(400).await? {
+            deleted += client
+                .execute(
+                    "DELETE FROM daily_activity WHERE tenant_id = $1 AND day < now() - make_interval(days => $2)",
+                    &[&tenant, &keep],
+                )
+                .await?;
+        }
+        Ok(deleted)
     }
 
     /// Recompute the last `hours` hours of hourly activity from minute rollups.
@@ -2373,6 +2424,77 @@ mod cleanup_tests {
             .await
             .expect("count");
         assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (0, 1));
+        client
+            .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
+            .await
+            .expect("clean");
+    }
+}
+
+#[cfg(test)]
+mod daily_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn daily_rollup_matches_hourly_for_any_range() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            return;
+        };
+        let store = Store::connect(&url, 2).expect("connect");
+        store.migrate().await.expect("migrate");
+        let slug = format!("daily-{}", uuid::Uuid::new_v4().simple());
+        let tenant = store.ensure_tenant(&slug, &slug).await.expect("tenant").id;
+        let client = store.pool().get().await.expect("client");
+        // 6 finished UTC days of hourly data for one key.
+        client
+            .execute(
+                "INSERT INTO hourly_activity (tenant_id, hour, dimension, key, events, allowed, blocked, bytes_up, bytes_down, minutes)
+                 SELECT $1, h, 'sites', 'a.com', 1 + extract(hour FROM h)::bigint, 1, 0, 10, 20, 30
+                 FROM generate_series(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '6 days',
+                                      date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '1 hour',
+                                      interval '1 hour') h",
+                &[&tenant],
+            )
+            .await
+            .expect("insert hourly");
+        client
+            .query_one(
+                "SELECT sfos_roll_days(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '6 days', now())",
+                &[],
+            )
+            .await
+            .expect("roll");
+        let q = "SELECT COALESCE(sum(events),0)::bigint, COALESCE(sum(minutes),0)::bigint, COALESCE(sum(bytes_down),0)::bigint";
+        // Ranges with partial first/last days, whole days, and one inside a single day.
+        for (from, to) in [
+            ("6 days 5 hours", "1 day 7 hours"),
+            ("6 days", "1 day"),
+            ("5 days 23 hours", "2 days 1 hour"),
+            ("3 days 3 hours", "2 days 22 hours"),
+        ] {
+            let range = format!("now() - interval '{from}', now() - interval '{to}'");
+            let hourly = client
+                .query_one(
+                    &format!("{q} FROM hourly_activity WHERE tenant_id = $1 AND hour >= date_trunc('hour', now() - interval '{from}') AND hour < now() - interval '{to}'"),
+                    &[&tenant],
+                )
+                .await
+                .expect("hourly");
+            let mixed = client
+                .query_one(
+                    &format!("{q} FROM sfos_activity($1, {range}, 'sites')"),
+                    &[&tenant],
+                )
+                .await
+                .expect("mixed");
+            for i in 0..3 {
+                assert_eq!(
+                    hourly.get::<_, i64>(i),
+                    mixed.get::<_, i64>(i),
+                    "range {from} .. {to}, column {i}"
+                );
+            }
+        }
         client
             .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
             .await

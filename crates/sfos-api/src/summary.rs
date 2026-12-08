@@ -128,6 +128,16 @@ fn row_agg(r: &tokio_postgres::Row, key: String) -> Agg {
 }
 
 impl Ctx<'_> {
+    /// Rows for one dimension: long ranges (daily granularity) read whole days from `daily_activity`.
+    /// Binds $1 tenant, $2 from, $3 to, $4 dimension like the plain table does.
+    fn src(&self) -> &'static str {
+        if self.day {
+            "sfos_activity($1, $2, $3, $4)"
+        } else {
+            "hourly_activity"
+        }
+    }
+
     fn prefix(&self, scoped: bool) -> Option<String> {
         if scoped {
             self.user.as_ref().map(|u| format!("{u}\t"))
@@ -152,7 +162,7 @@ impl Ctx<'_> {
         };
         let prefix = self.prefix(scoped);
         let sql = format!(
-            "SELECT key, {AGG_COLS} FROM hourly_activity WHERE {FILTER} GROUP BY key ORDER BY {ord} DESC, key LIMIT $6"
+            "SELECT key, {AGG_COLS} FROM {src} WHERE {FILTER} GROUP BY key ORDER BY {ord} DESC, key LIMIT $6", src = self.src()
         );
         let rows = self
             .client
@@ -176,7 +186,8 @@ impl Ctx<'_> {
 
     async fn total(&self, dim: &str, key: Option<&str>) -> Result<Agg, ApiError> {
         let sql = format!(
-            "SELECT '' , {AGG_COLS} FROM hourly_activity WHERE {FILTER} AND ($6::text IS NULL OR key = $6)"
+            "SELECT '' , {AGG_COLS} FROM {src} WHERE {FILTER} AND ($6::text IS NULL OR key = $6)",
+            src = self.src()
         );
         let none: Option<String> = None;
         let r = self
@@ -194,8 +205,11 @@ impl Ctx<'_> {
         let r = self
             .client
             .query_one(
-                "SELECT count(DISTINCT key)::bigint FROM hourly_activity WHERE tenant_id = $1
+                &format!(
+                    "SELECT count(DISTINCT key)::bigint FROM {} WHERE tenant_id = $1
              AND hour >= date_trunc('hour', $2::timestamptz) AND hour < $3 AND dimension = $4",
+                    self.src()
+                ),
                 &[&self.tenant, &self.from, &self.to, &dim],
             )
             .await?;
@@ -207,9 +221,10 @@ impl Ctx<'_> {
         let gran = if self.day { "day" } else { "hour" };
         let sql = format!(
             "SELECT date_trunc('{gran}', hour AT TIME ZONE 'UTC') AS t, {AGG_COLS}
-             FROM hourly_activity
+             FROM {src}
              WHERE tenant_id = $1 AND hour >= date_trunc('hour', $2::timestamptz) AND hour < $3
-               AND dimension = $4 AND key = $5 GROUP BY 1 ORDER BY 1"
+               AND dimension = $4 AND key = $5 GROUP BY 1 ORDER BY 1",
+            src = self.src()
         );
         let rows = self
             .client
@@ -335,10 +350,11 @@ async fn class_split(ctx: &Ctx<'_>, dim: &str, scoped: bool) -> Result<Section, 
     };
     let sql = format!(
         "SELECT COALESCE(g.class, 'neutral'), sum(h.events)::bigint, sum(h.bytes_up + h.bytes_down)::bigint
-         FROM hourly_activity h LEFT JOIN productivity_guidelines g
+         FROM {src} h LEFT JOIN productivity_guidelines g
            ON g.tenant_id = h.tenant_id AND g.kind = 'category' AND g.key = {keyexpr}
          WHERE h.tenant_id = $1 AND h.hour >= date_trunc('hour', $2::timestamptz) AND h.hour < $3
-           AND h.dimension = $4 AND ($5::text IS NULL OR starts_with(h.key, $5)) GROUP BY 1"
+           AND h.dimension = $4 AND ($5::text IS NULL OR starts_with(h.key, $5)) GROUP BY 1",
+        src = ctx.src()
     );
     let prefix = ctx.prefix(scoped);
     let rows = ctx
