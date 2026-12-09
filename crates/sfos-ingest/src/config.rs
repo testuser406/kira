@@ -22,6 +22,8 @@ pub struct Config {
     pub retention_hours: i64,
     /// Days of visited URLs kept for forensic drill-down (0 = off).
     pub url_archive_days: i64,
+    /// Hours the per-user minute roll-up dimensions are kept (54..168, default 72).
+    pub minute_heavy_hours: i64,
     pub url_strip_query: bool,
     /// Folder for gzip CSV exports of hourly data older than 400 days (unset = just delete).
     pub archive_dir: Option<String>,
@@ -63,6 +65,7 @@ impl Config {
             default_tz_offset_minutes,
             retention_hours: env_parse("RETENTION_HOURS", 6)?.clamp(1, 168),
             url_archive_days: env_parse("URL_ARCHIVE_DAYS", 30)?.clamp(0, 365),
+            minute_heavy_hours: env_parse("MINUTE_HEAVY_HOURS", 72)?.clamp(54, 168),
             url_strip_query: matches!(
                 std::env::var("URL_ARCHIVE_STRIP_QUERY")
                     .ok()

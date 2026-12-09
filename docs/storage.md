@@ -19,3 +19,6 @@ of the largest table).
 
 Never delete files inside `.runtime\pgdata` (including `pg_wal`): it destroys the database. Safe to remove by hand:
 old files in `.runtime\backups` (the newest 14 are kept automatically) once copied elsewhere.
+
+## Smaller minute roll-ups (v1.47)
+`MINUTE_HEAVY_HOURS` (default 72, minimum 54) sets how long `user_sites` and `user_categories` are kept per minute. They are the biggest part of `minute_rollups`; hourly and daily reports read the hour/day tables, so only the live per-minute views of those two dimensions are shorter. The URL archive also merges repeated hits of the same user and URL within one minute.

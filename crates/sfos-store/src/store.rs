@@ -931,6 +931,7 @@ impl Store {
                 vb.push(blocked);
             }
         }
+        dedupe_archive(&mut at, &mut ab, &mut ar);
         if st.is_empty() && vt.is_empty() && at.is_empty() && it.is_empty() {
             return Ok(());
         }
@@ -1196,15 +1197,19 @@ impl Store {
         Ok(dropped)
     }
 
-    pub async fn drop_old_minute_rollups(&self) -> Result<u64> {
+    /// `heavy_hours`: how long the per-user dimensions (`user_sites`, `user_categories`, by far the biggest part
+    /// of `minute_rollups`) are kept at minute resolution. The hourly roll-up recomputes the last 48 hours from
+    /// them, so the value is clamped to 54..=168.
+    pub async fn drop_old_minute_rollups(&self, heavy_hours: i64) -> Result<u64> {
         let client = self.pool.get().await?;
+        let heavy = heavy_hours.clamp(54, 168) as f64;
         Ok(client
             .execute(
                 "DELETE FROM minute_rollups
                  WHERE bucket < now() - interval '7 days'
                     OR (dimension IN ('user_sites', 'user_categories')
-                        AND bucket < now() - interval '3 days')",
-                &[],
+                        AND bucket < now() - make_interval(hours => $1::int))",
+                &[&(heavy as i32)],
             )
             .await?)
     }
@@ -2428,6 +2433,73 @@ mod cleanup_tests {
             .execute("DELETE FROM tenants WHERE id = $1", &[&tenant])
             .await
             .expect("clean");
+    }
+}
+
+/// Merge archive rows of the same user and URL within the same minute (page reloads, retries): the first row is
+/// kept and the bytes are added up. `ar` holds user, src_ip, domain, url, category, action.
+fn dedupe_archive(at: &mut Vec<DateTime<Utc>>, ab: &mut Vec<i64>, ar: &mut [Vec<String>; 6]) {
+    let mut seen: std::collections::HashMap<(String, String, i64), usize> = Default::default();
+    let mut keep: Vec<usize> = Vec::with_capacity(at.len());
+    for i in 0..at.len() {
+        let key = (
+            ar[0][i].clone(),
+            ar[3][i].clone(),
+            at[i].timestamp().div_euclid(60),
+        );
+        match seen.get(&key) {
+            Some(&first) => ab[first] += ab[i],
+            None => {
+                seen.insert(key, i);
+                keep.push(i);
+            }
+        }
+    }
+    if keep.len() == at.len() {
+        return;
+    }
+    let pick = |v: &mut Vec<String>| *v = keep.iter().map(|&i| std::mem::take(&mut v[i])).collect();
+    *at = keep.iter().map(|&i| at[i]).collect();
+    *ab = keep.iter().map(|&i| ab[i]).collect();
+    for col in ar.iter_mut() {
+        pick(col);
+    }
+}
+
+#[cfg(test)]
+mod dedupe_tests {
+    use super::*;
+
+    #[test]
+    fn same_user_url_minute_is_merged() {
+        let t0 = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let mut at = vec![
+            t0,
+            t0 + chrono::Duration::seconds(5),
+            t0 + chrono::Duration::seconds(5),
+            t0 + chrono::Duration::minutes(2),
+        ];
+        let mut ab = vec![10, 20, 30, 40];
+        let row = |u: &str, url: &str| (u.to_string(), url.to_string());
+        let rows = [
+            row("a", "http://x/1"),
+            row("a", "http://x/1"),
+            row("b", "http://x/1"),
+            row("a", "http://x/1"),
+        ];
+        let mut ar: [Vec<String>; 6] = Default::default();
+        for (u, url) in rows {
+            ar[0].push(u);
+            ar[1].push(String::new());
+            ar[2].push("x".into());
+            ar[3].push(url);
+            ar[4].push(String::new());
+            ar[5].push("allowed".into());
+        }
+        dedupe_archive(&mut at, &mut ab, &mut ar);
+        assert_eq!(ab, vec![30, 30, 40]);
+        assert_eq!(ar[0], vec!["a", "b", "a"]);
+        assert_eq!(at.len(), 3);
     }
 }
 

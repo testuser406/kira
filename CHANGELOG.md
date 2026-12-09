@@ -6,6 +6,16 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.47.0]
+
+### Added
+- `MINUTE_HEAVY_HOURS` (default 72, 54..168): how long the per-user minute dimensions `user_sites` and `user_categories`
+  are kept. Lowering it shrinks `minute_rollups`; hourly and daily reports are unaffected.
+
+### Changed
+- The URL archive merges repeated rows of the same user and URL within one minute (bytes are added up), so reloads and
+  retries no longer add rows.
+
 ## [1.46.0]
 
 ### Added

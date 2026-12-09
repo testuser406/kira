@@ -286,6 +286,7 @@ async fn main() -> Result<()> {
         cfg.retention_hours,
         cfg.partitions_ahead_hours,
         cfg.maintenance_interval_secs,
+        cfg.minute_heavy_hours,
     ));
     let health_task = tokio::spawn(health_server(
         cfg.health_addr,
@@ -326,6 +327,7 @@ async fn maintenance(
     initial_retention_hours: i64,
     partitions_ahead_hours: i64,
     interval_secs: u64,
+    minute_heavy_hours: i64,
 ) {
     let s3 = s3::S3::from_env();
     if s3.is_some() && std::env::var("ARCHIVE_DIR").is_err() {
@@ -365,7 +367,7 @@ async fn maintenance(
         if let Err(err) = store.drop_old_device_activity().await {
             tracing::error!(%err, "failed to prune device activity");
         }
-        if let Err(err) = store.drop_old_minute_rollups().await {
+        if let Err(err) = store.drop_old_minute_rollups(minute_heavy_hours).await {
             tracing::error!(%err, "failed to prune minute rollups");
         }
         if let Err(err) = store.roll_hourly(48).await {
