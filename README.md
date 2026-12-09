@@ -4,8 +4,10 @@ Self-hosted, live reporting for **Sophos Firewall (SFOS)**: a Rust syslog collec
 React dashboard. It covers the internet-usage and network-visibility side of Fastvue Reporter for Sophos, as a
 small service that runs inside your own network. Log data never leaves your server.
 
-Status: working core (collection, dashboards, reports, alerts, login). Not yet at Fastvue parity — see the
-[roadmap](#roadmap) for what is missing (user directory sync, Site Clean, browse time, safeguarding data).
+Status: version 2.0. Collection, dashboards, 13 report types, alerts, directory sync, roles and SSO, Linux and Windows
+deploys. In daily production use on one Sophos firewall; parity with Fastvue Reporter is a goal and has **not** been
+verified side by side. See [docs/v2-parity-gate.md](docs/v2-parity-gate.md) for what is and is not verified, and the
+[roadmap](#roadmap).
 
 ---
 

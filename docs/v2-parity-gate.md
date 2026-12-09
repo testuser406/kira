@@ -1,6 +1,8 @@
 # v2.0 parity gate
 
-Version 2.0 is not released. It needs all of the following and the owner's sign-off.
+**Status: v2.0.0 was released on 9 Dec 2026 on the owner's decision, with the items below still open.**
+Nothing below was verified when it shipped. Read every unchecked box as a known limitation of 2.0, not as a promise.
+What the owner did verify is daily use of one Sophos firewall with about 1,200 users since the first day, in production.
 
 ## Needs the owner's data, accounts or machines
 - [ ] Fastvue side-by-side run (7 days, same feed), see `fastvue-validation.md`.

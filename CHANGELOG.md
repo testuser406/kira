@@ -6,6 +6,23 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [2.0.0]
+
+Kira 2.0 is a milestone release made on the owner's decision. It adds no new features over 1.48; the number marks the end
+of the 1.x feature roadmap and a focus on operating what exists.
+
+### Verified
+- One Sophos firewall with about 1,200 users, in production daily since the first day (the owner's own use).
+- CI: Rust tests with PostgreSQL, web build, browser smoke test, Linux and Windows native deploy, upgrade from the previous release.
+
+### Not verified (known limitations, see `docs/v2-parity-gate.md`)
+- No Fastvue side-by-side comparison, so "parity with Fastvue" is a goal, not a proven claim.
+- FortiGate, Palo Alto, pfSense/OPNsense and Cisco ASA adapters were tested with synthetic lines only.
+- Microsoft 365 / Entra, Google Workspace, OIDC SSO, and Windows/DHCP/RADIUS identity events: mock or sample data only.
+- S3 archive, SIEM forwarding and TLS syslog: no real bucket, receiver or Sophos device.
+- No independent security review; no soak run on production hardware; `kira.ps1 service` not tested across a reboot.
+- No signed installer (MSI).
+
 ## [1.48.0]
 
 ### Changed
