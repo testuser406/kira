@@ -16,6 +16,7 @@ mod investigate;
 mod ipmap;
 mod live;
 mod oidc;
+mod perf;
 mod productivity;
 mod query;
 mod report;
@@ -287,6 +288,8 @@ async fn main() -> Result<()> {
         .route("/api/v1/live/{kind}", get(live::live))
         .route("/api/v1/system/health", get(system::health))
         .route("/api/v1/system/storage", get(system::storage))
+        .route("/api/v1/system/storage/breakdown", get(system::breakdown))
+        .route("/api/v1/system/perf", get(system::perf))
         .route(
             "/api/v1/settings",
             get(settings::get_settings).put(settings::put_settings),

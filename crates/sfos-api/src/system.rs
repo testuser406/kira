@@ -482,3 +482,42 @@ mod storage_tests {
         assert_eq!(super::projected_bytes(100, 5.0, 0), None);
     }
 }
+
+/// Recent report build timings (in memory, since the API started).
+pub async fn perf() -> Json<Value> {
+    Json(crate::perf::snapshot())
+}
+
+/// Row count and size per dimension of the big roll-up tables. Reads whole tables, so it runs on request only.
+pub async fn breakdown(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let client = state.store.pool().get().await?;
+    client
+        .batch_execute("SET statement_timeout = '120s'")
+        .await?;
+    let mut out = Vec::new();
+    for (table, dim) in [
+        ("hourly_activity", "dimension"),
+        ("daily_activity", "dimension"),
+        ("minute_rollups", "dimension"),
+    ] {
+        // Table and column names are fixed literals above, never user input.
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {dim}, count(*)::bigint, coalesce(sum(pg_column_size(t.*)), 0)::bigint FROM {table} t GROUP BY 1 ORDER BY 3 DESC"
+                ),
+                &[],
+            )
+            .await;
+        let list: Vec<Value> = match rows {
+            Ok(rows) => rows
+                .iter()
+                .map(|r| json!({"dimension": r.get::<_, String>(0), "rows": r.get::<_, i64>(1), "bytes": r.get::<_, i64>(2)}))
+                .collect(),
+            Err(e) => vec![json!({"dimension": format!("error: {e}"), "rows": 0, "bytes": 0})],
+        };
+        out.push(json!({"table": table, "dimensions": list}));
+    }
+    client.batch_execute("RESET statement_timeout").await?;
+    Ok(Json(json!({"tables": out})))
+}

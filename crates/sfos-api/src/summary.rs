@@ -1299,6 +1299,7 @@ pub async fn build_with(
     top: i64,
     filter: &crate::directory::Filter,
 ) -> Result<Summary, ApiError> {
+    let _timer = crate::perf::Timer::new(report_type, from, to);
     let key: CacheKey = (
         tenant,
         report_type.to_string(),
@@ -1409,6 +1410,7 @@ pub async fn build(
     user: Option<String>,
     top: i64,
 ) -> Result<Summary, ApiError> {
+    let _timer = crate::perf::Timer::new(report_type, from, to);
     let mut cur = build_one(
         client,
         tenant,

@@ -277,6 +277,10 @@ def main():
     check("alert rule with new condition is accepted", st == 200 and rid, f"{st} {str(rb)[:100]}")
     st, rl = admin.call("GET", "/api/v1/alerts/rules")
     kinds = {r.get("condition_type") for r in (rl if isinstance(rl, list) else rl.get("rules", []))}
+    st, pf = admin.call("GET", "/api/v1/system/perf")
+    check("system perf endpoint", st == 200 and "by_report" in pf, f"{st}")
+    st, bd = admin.call("GET", "/api/v1/system/storage/breakdown")
+    check("storage breakdown endpoint", st == 200 and len(bd.get("tables", [])) == 3, f"{st}")
     check("Kira health alert rules are seeded", {"disk_low", "no_logs", "collector_down"} <= kinds, f"{st} {sorted(k for k in kinds if k)}")
     check("unknown alert condition rejected", admin.call("POST", "/api/v1/alerts/rules", {"name": "bad", "condition_type": "nope", "threshold": "1"})[0] == 400)
     if rid:

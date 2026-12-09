@@ -66,6 +66,60 @@ function PrivacySetting() {
 
 interface StorageItem { table: string; label: string; bytes: number; index_bytes: number | null; oldest: string | null; kept: string; projected_bytes: number | null; change: string }
 
+function PerfCard() {
+  interface Perf { recent: { at: string; report: string; span_days: number; ms: number }[]; by_report: { report: string; count: number; avg_ms: number; max_ms: number }[] }
+  interface Breakdown { tables: { table: string; dimensions: { dimension: string; rows: number; bytes: number }[] }[] }
+  const [perf, setPerf] = useState<Perf | null>(null);
+  const [bd, setBd] = useState<Breakdown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/v1/system/perf", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then(setPerf).catch(() => setPerf(null));
+  }, []);
+  const analyse = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await fetch("/api/v1/system/storage/breakdown", { credentials: "same-origin" });
+      if (r.ok) setBd(await r.json()); else setErr(r.status === 403 ? "Administrator role required" : `HTTP ${r.status}`);
+    } catch { setErr("Request failed"); }
+    setBusy(false);
+  };
+  const sec = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+  return (
+    <Card>
+      <CardHeader title="Report speed and table sizes" hint="Timings are kept in memory since the API started. Analyse reads the whole roll-up tables, so it can take a minute on a large database; run it when the system is quiet." />
+      <div className="space-y-4 px-5 pb-4 pt-2">
+        {perf && perf.by_report.length ? (
+          <table className="w-full text-left text-[12.5px]">
+            <thead className="text-[11px] uppercase text-slate-500"><tr><th className="py-1 pr-3">Report</th><th className="pr-3 text-right">Built</th><th className="pr-3 text-right">Average</th><th className="text-right">Slowest</th></tr></thead>
+            <tbody>
+              {[...perf.by_report].sort((a, b) => b.max_ms - a.max_ms).map((r) => (
+                <tr key={r.report} className="border-t border-white/5"><td className="py-1 pr-3 text-slate-200">{r.report}</td><td className="pr-3 text-right">{r.count}</td><td className="pr-3 text-right">{sec(r.avg_ms)}</td><td className="text-right">{sec(r.max_ms)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <p className="text-sm text-slate-500">No report has been built since the API started.</p>}
+        {perf && perf.recent.length ? (
+          <p className="text-xs text-slate-500">Last: {perf.recent.slice(0, 5).map((r) => `${r.report} ${r.span_days} d in ${sec(r.ms)}`).join(" · ")}</p>
+        ) : null}
+        <div>
+          <button onClick={analyse} disabled={busy} className="rounded border border-white/15 px-3 py-1.5 text-[12.5px] text-slate-200 hover:bg-white/5 disabled:opacity-50">{busy ? "Analysing..." : "Analyse tables by dimension"}</button>
+          {err ? <span className="ml-3 text-xs text-rose-300">{err}</span> : null}
+        </div>
+        {bd ? bd.tables.map((t) => (
+          <div key={t.table}>
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-slate-500">{t.table}</p>
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="text-[11px] uppercase text-slate-500"><tr><th className="py-1 pr-3">Dimension</th><th className="pr-3 text-right">Rows</th><th className="text-right">Size</th></tr></thead>
+              <tbody>{t.dimensions.map((d) => (<tr key={d.dimension} className="border-t border-white/5"><td className="py-1 pr-3 text-slate-200">{d.dimension}</td><td className="pr-3 text-right">{fmtNumber(d.rows)}</td><td className="text-right">{fmtBytes(d.bytes)}</td></tr>))}</tbody>
+            </table>
+          </div>
+        )) : null}
+      </div>
+    </Card>
+  );
+}
+
 function StorageCard() {
   interface Storage { total_bytes: number; items: StorageItem[]; days_to_full: number | null; growth_bytes_per_day: number; settings: { url_archive_days: number; url_archive_strip_query: boolean } }
   const [data, setData] = useState<Storage | null>(null);
@@ -290,6 +344,7 @@ export function SystemPage() {
             <p className="px-5 pb-4 text-xs text-slate-500">Database size {fmtBytes(h.database.size_bytes)}{h.disk ? ` · disk ${h.disk.mount} ${fmtBytes(h.disk.free_bytes)} free (${h.disk.free_pct.toFixed(0)}%)` : ""} · for a full automatic check run <code className="text-sky-200">.\scripts\windows\kira.ps1 doctor</code></p>
           </Card>
           <StorageCard />
+          <PerfCard />
           <PrivacySetting />
           <ApiTokensCard />
           <AuditCard />

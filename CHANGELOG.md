@@ -6,6 +6,15 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.46.0]
+
+### Added
+- System page card "Report speed and table sizes": per report type how many were built, average and slowest time
+  (in memory since the API started, `GET /api/v1/system/perf`), and an "Analyse tables by dimension" button showing rows
+  and size per dimension of `hourly_activity`, `daily_activity` and `minute_rollups`
+  (`GET /api/v1/system/storage/breakdown`, reads whole tables, 120 s limit). Use it to see which dimension makes a
+  table large before choosing what to shorten.
+
 ## [1.45.0]
 
 ### Added
