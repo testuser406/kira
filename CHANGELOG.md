@@ -6,6 +6,13 @@ versions is the release roadmap (v1.0.0 = Fastvue Reporter parity from firewall 
 
 ## [Unreleased]
 
+## [1.48.0]
+
+### Changed
+- Charts / dashboard top lists (users, sites, categories, applications, blocked sites, threats, productivity split) for
+  7 and 30 days read whole days from `daily_activity` (same `sfos_activity()` as reports), so they open much faster on large
+  databases. Edge hours still come from the hourly table; totals are unchanged.
+
 ## [1.47.0]
 
 ### Added

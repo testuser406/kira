@@ -116,7 +116,7 @@ pub async fn compute(
     ] {
         let sql = format!(
             "SELECT key, sum(events)::bigint AS events, sum(bytes_up + bytes_down)::bigint AS bytes, sum(blocked)::bigint AS blocked
-             FROM hourly_activity
+             FROM sfos_activity($1, $3::timestamptz, now() + interval '1 hour', $2)
              WHERE tenant_id = $1 AND dimension = $2 AND hour >= date_trunc('hour', $3::timestamptz)
              GROUP BY key HAVING sum({}) > 0 ORDER BY {order} DESC, key LIMIT 10",
             match order {
@@ -138,7 +138,7 @@ pub async fn compute(
     let productivity: Vec<Value> = client
         .query(
             "SELECT coalesce(g.class, 'unrated') AS class, sum(h.events)::bigint
-             FROM hourly_activity h
+             FROM sfos_activity($1, $2::timestamptz, now() + interval '1 hour', 'categories') h
              LEFT JOIN productivity_guidelines g
                     ON g.tenant_id = h.tenant_id AND g.kind = 'category' AND g.key = h.key
              WHERE h.tenant_id = $1 AND h.dimension = 'categories' AND h.hour >= date_trunc('hour', $2::timestamptz)
